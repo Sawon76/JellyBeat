@@ -42,7 +42,6 @@ local.properties
 # ============================================================================
 .env
 .env.*
-!.env.example
 google-services.json
 debug.keystore
 *.jks
