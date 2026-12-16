@@ -1,0 +1,118 @@
+<div align="center">
+
+<img src="public/assets/jellybeat-icon.png" alt="JellyBeat App Icon" width="128" height="128" />
+
+# JellyBeat
+
+**A fast, privacy-first YouTube Music & local audio player for Android.**  
+Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
+
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v6.1.1%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+
+[![Version](https://img.shields.io/badge/Version-6.1.1-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
+[![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
+[![Ad-Free](https://img.shields.io/badge/Experience-Ad--Free%20%26%20Private-38D46A?style=flat-square&labelColor=13261E)](#-performance-and-security)
+
+[**Download APK**](#-download--install) · [**Features**](#-features) · [**What to Expect**](#-what-to-expect) · [**Under the Hood**](#-under-the-hood) · [**Privacy**](#-privacy--disclaimer)
+
+</div>
+
+---
+
+## 🌟 What to Expect
+
+**JellyBeat** brings online music discovery and your local audio collection together into one calm, responsive Android app — without ads, clutter, or bloated storage usage:
+
+- **Zero interruptions:** Stream music natively without audio or banner ads, seamlessly mixed with your device's local audio files.
+- **Effortless discovery:** Hear a track playing in a cafe or on another device? Tap **Listen & Identify** once to recognize it and play it right from your library.
+- **Your playlists, anywhere:** Import existing playlists directly from **YouTube** and **Spotify**, or let **Smart Playlists** automatically curate mixes from your favorite artists.
+- **Built for real-world listening:** Crossfade and gapless transitions, automatic Bluetooth reconnect resume, offline Smart Downloads with storage caps, synced lyrics, and a unified frosted-glass UI that stays smooth at 60–120fps.
+
+---
+
+## ✨ Features
+
+*Everything included up to **v6.1.1**:*
+
+### 🎧 Music and Playback
+- **Native YouTube Music player** with no ads
+- **Local music** playback alongside online tracks in one unified library
+- **Crossfade and gapless playback** for smooth, uninterrupted transitions
+- **Full queue control:** drag to reorder, play next, add, and remove songs effortlessly
+- **Smart playback:** automatically pauses for incoming calls and unplugged headphones, and can auto-resume when your Bluetooth device reconnects
+- **Resume where you left off** across app restarts
+- **Sleep timer** for late-night listening
+
+### 🔍 Discovery
+- **Listen & Identify:** tap once to name a song playing around you and jump straight to playback
+- **Smart search** for songs, artists, albums, and playlists with instant offline + live suggestions
+- **Personalized recommendations** tailored to your listening habits and favorite artists
+- **Dislike button:** disliked songs are filtered out and won't be suggested again
+- **Smart Playlist:** auto-build dynamic or snapshot playlists from your favorite artists with pin-to-lock track positions
+
+### 📥 Library and Offline
+- **Playlist import** directly from **YouTube** and **Spotify** links
+- **Music downloads** for reliable offline listening anywhere
+- **Smart downloads:** configurable **Wi-Fi only** mode and **storage size limits** for automatic offline caching
+- **Listening history and stats** to track your top songs, artists, and listening streaks
+
+### 🔊 Sound and Lyrics
+- **Improved equalizer** with presets, custom multi-band tuning, bass boost, and playback speed control
+- **Audio normalization** *(experimental)* powered by EBU R128 loudness analysis for consistent volume across tracks
+- **Synced lyrics** fetched from multiple providers with fine-grained timing offset controls
+
+### 🎨 Design
+- **Clean, unified interface** across every screen with accent-synced OKLCH gradients, frosted smoked-glass sheets, and a refractive **Liquid Glass** floating bottom dock
+- **Home screen, lock screen, and notification widgets** with expressive album artwork and quick controls
+
+### ⚡ Performance and Security
+- **Data saver mode** and adjustable streaming/download audio quality
+- **Small cache** footprint with smart maintenance to save device storage
+- **Fast sync** for music streams, metadata, and synced lyrics
+- **Quiet background updates** for runtime extractors and in-app release checks
+- **Improved security** with strict input sanitization, private listening sessions, and local-first data storage
+
+---
+
+## 📱 Requirements
+
+| Requirement | Minimum | Recommended |
+| :--- | :--- | :--- |
+| **Android Version** | Android 7.0 Nougat (**API 24**) | Android 13+ (**API 33+**) for hardware AGSL Liquid Glass refraction & 24dp backdrop blur |
+| **Architecture** | `arm64-v8a`, `armeabi-v7a`, `x86_64` | `arm64-v8a` |
+| **Network** | Optional (100% functional offline for local & downloaded tracks) | Wi-Fi / Mobile Data for streaming, lyrics & Listen-to-Identify |
+
+---
+
+## 🛠 Under the Hood
+
+- **UI & Graphics:** 100% **Jetpack Compose** (Material 3 + custom design tokens), hardware `GraphicsLayer` backdrop blur, custom **AGSL `RuntimeShader`** refractive Liquid Glass dock (with graceful fallback on API < 33), and OKLCH WCAG-contrast-checked dynamic theming.
+- **Audio Engine:** **AndroidX Media3 (ExoPlayer)** with custom PCM audio processing, EBU R128 loudness metering, gapless preparation, crossfade controller, and Android Auto `MediaLibraryService` support.
+- **Streaming & Extraction:** Resilient multi-client routing with **OkHttp**, **NewPipeExtractor**, and on-demand background **yt-dlp / FFmpeg** runtime components.
+- **Local Persistence:** **Room** SQLite database + **Jetpack DataStore** Preferences for playlists, smart-playlist rules, playback state, loudness gain cache, and listening analytics.
+- **Lyrics & Recognition:** **LRCLIB** time-synced lyrics integration + native microphone PCM acoustic fingerprinting for **Listen & Identify**.
+
+---
+
+## 📲 Download & Install
+
+No building required — ready-to-install APKs are published directly in [**GitHub Releases**](https://github.com/Sawon76/JellyBeat/releases/latest):
+
+1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository — or [**click here to download `JellyBeat.v_6.1.1.apk` directly**](https://github.com/Sawon76/JellyBeat/releases/download/v6.1.1/JellyBeat.v_6.1.1.apk).
+2. Open the downloaded `.apk` on your Android device and tap **Install** *(allow "Install unknown apps" if prompted by Android)*.
+3. Once installed, JellyBeat also supports **in-app update checks** so staying on the latest release is effortless.
+
+---
+
+## 🔒 Privacy & Disclaimer
+
+- **Privacy-First by Design:** Your playlists, listening history, favorites, and stats live locally on your device. Enable **Private Session** anytime in Settings or Search to pause history and recommendation tracking. JellyBeat contains **zero advertising or analytics SDKs**.
+- **Disclaimer:** JellyBeat is an independent project developed for personal and educational use. It is not affiliated with, endorsed by, or sponsored by YouTube, Google, or Spotify. Please support artists and respect the Terms of Service and copyright laws applicable in your region.
+
+---
+
+<div align="center">
+  <sub>Made with ❤️ for music lovers · <b>JellyBeat v6.1.1</b></sub>
+</div>
