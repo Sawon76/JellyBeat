@@ -14,6 +14,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
 [![Ad-Free](https://img.shields.io/badge/Experience-Ad--Free%20%26%20Private-38D46A?style=flat-square&labelColor=13261E)](#-performance-and-security)
+[![License: MIT](https://img.shields.io/badge/License-MIT-38D46A?style=flat-square&labelColor=13261E)](LICENSE)
 
 [**Download APK**](#-download--install) · [**Features**](#-features) · [**What to Expect**](#-what-to-expect) · [**Under the Hood**](#-under-the-hood) · [**Privacy**](#-privacy--disclaimer)
 
@@ -109,6 +110,7 @@ No building required — ready-to-install APKs are published directly in [**GitH
 ## 🔒 Privacy & Disclaimer
 
 - **Privacy-First by Design:** Your playlists, listening history, favorites, and stats live locally on your device. Enable **Private Session** anytime in Settings or Search to pause history and recommendation tracking. JellyBeat contains **zero advertising or analytics SDKs**.
+- **License:** Distributed under the [**MIT License**](LICENSE).
 - **Disclaimer:** JellyBeat is an independent project developed for personal and educational use. It is not affiliated with, endorsed by, or sponsored by YouTube, Google, or Spotify. Please support artists and respect the Terms of Service and copyright laws applicable in your region.
 
 ---
