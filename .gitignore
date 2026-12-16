@@ -30,6 +30,7 @@ app/debug/
 # Excluded Source & IDE Folders (Release-only / Public Repo)
 # ============================================================================
 app/
+settings.gradle.kts
 .idea/
 .vscode/
 *.iml
