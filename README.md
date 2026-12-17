@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v6.1.1%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v6.1.2%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-6.1.1-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-6.1.2-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v6.1.1**:*
+*Everything included up to **v6.1.2** (latest update: **Dock UI upgrade** & **minor bug fixes**):*
 
 ### 🎧 Music and Playback
 - **Native YouTube Music player** with no ads
@@ -101,7 +101,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 No building required — ready-to-install APKs are published directly in [**GitHub Releases**](https://github.com/Sawon76/JellyBeat/releases/latest):
 
-1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository — or [**click here to download `JellyBeat.v_6.1.1.apk` directly**](https://github.com/Sawon76/JellyBeat/releases/download/v6.1.1/JellyBeat.v_6.1.1.apk).
+1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository — or [**click here to download `JellyBeat.v_6.1.2.apk` directly**](https://github.com/Sawon76/JellyBeat/releases/download/v6.1.2/JellyBeat.v_6.1.2.apk).
 2. Open the downloaded `.apk` on your Android device and tap **Install** *(allow "Install unknown apps" if prompted by Android)*.
 3. Once installed, JellyBeat also supports **in-app update checks** so staying on the latest release is effortless.
 
@@ -116,5 +116,5 @@ No building required — ready-to-install APKs are published directly in [**GitH
 ---
 
 <div align="center">
-  <sub>Made with ❤️ for music lovers · <b>JellyBeat v6.1.1</b></sub>
+  <sub>Made with ❤️ for music lovers · <b>JellyBeat v6.1.2</b></sub>
 </div>
