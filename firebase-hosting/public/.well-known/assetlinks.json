@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.jelly.beat",
+      "sha256_cert_fingerprints": [
+        "68:F5:EE:2C:45:EE:67:2E:85:88:24:5F:2D:D3:F1:3B:EA:A2:6A:1C:91:EF:A2:3F:4E:17:44:DD:06:A5:92:48",
+        "A6:F7:DE:72:F6:65:7A:04:12:1B:28:FF:1E:72:51:48:0A:FD:68:63:F4:84:B5:1F:39:EC:C1:40:B4:79:F9:B4"
+      ]
+    }
+  }
+]

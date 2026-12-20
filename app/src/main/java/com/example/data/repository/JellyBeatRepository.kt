@@ -1,0 +1,818 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.Immutable
+import com.example.audio.ShortSongFilter
+import com.example.data.local.BlockedArtistEntity
+import com.example.data.local.LikedTrackEntity
+import com.example.data.local.LocalAudioScanner
+import com.example.data.local.OfflineStoragePaths
+import com.example.data.local.PlayEngagementEvent
+import com.example.data.local.PlayEngagementStore
+import com.example.data.local.PlayHistoryEntity
+import com.example.data.local.PlayOrigin
+import com.example.data.local.PlaylistEntity
+import com.example.data.local.PlaylistTrackEntity
+import com.example.data.local.SmartPlaylistConfig
+import com.example.data.local.SmartPlaylistStore
+import com.example.data.local.ShadeDao
+import com.example.data.local.toLikedEntity
+import com.example.data.local.toTrack
+import com.example.data.remote.DownloadTaskState
+import com.example.data.remote.LrcLibClient
+import com.example.data.remote.MusicCatalogClient
+import com.example.data.remote.OfflineDownloadManager
+import com.example.model.LyricLine
+import com.example.model.SyncedLyrics
+import com.example.model.Track
+import com.example.security.InputSanitizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Calendar
+
+@Immutable
+data class ArtistStat(
+    val artist: String,
+    val playCount: Int,
+    val totalMinutes: Int
+)
+
+@Immutable
+data class TrackStat(
+    val track: Track,
+    val playCount: Int
+)
+
+@Immutable
+data class ListeningStatsWindow(
+    val totalPlays: Int = 0,
+    val totalMinutes: Int = 0,
+    val uniqueArtists: Int = 0,
+    val topTracks: List<TrackStat> = emptyList(),
+    val topArtists: List<ArtistStat> = emptyList(),
+    val hourlyActivity: List<Int> = List(24) { 0 },
+    val hourlyMinutes: List<Int> = List(24) { 0 }
+)
+
+@Immutable
+data class ListeningStatsSummary(
+    val totalPlays: Int = 0,
+    val totalMinutes: Int = 0,
+    val uniqueArtists: Int = 0,
+    val topTracks: List<TrackStat> = emptyList(),
+    val topArtists: List<ArtistStat> = emptyList(),
+    val hourlyActivity: List<Int> = List(24) { 0 },
+    val hourlyMinutes: List<Int> = List(24) { 0 },
+    val today: ListeningStatsWindow = ListeningStatsWindow(),
+    val last7Days: ListeningStatsWindow = ListeningStatsWindow(),
+    val last30Days: ListeningStatsWindow = ListeningStatsWindow(),
+    val allTime: ListeningStatsWindow = ListeningStatsWindow()
+)
+
+class ShadeRepository(
+    private val context: Context,
+    private val dao: ShadeDao,
+    private val api: MusicCatalogClient = MusicCatalogClient(),
+    private val lyricsClient: LrcLibClient = LrcLibClient()
+) {
+    companion object {
+        const val SMART_DOWNLOADS_PLAYLIST_NAME = "Smart Downloads"
+        const val LEGACY_AUTO_DOWNLOADED_PLAYLIST_NAME = "Auto Downloaded"
+        const val MANUAL_DOWNLOADS_PLAYLIST_NAME = "Downloads"
+    }
+
+    private val localScanner = LocalAudioScanner(context)
+    private val downloadManager = OfflineDownloadManager.getInstance(context, dao)
+    private val engagementStore = PlayEngagementStore(context)
+    private val smartPlaylistStore = SmartPlaylistStore(context)
+
+    val likedTracks: Flow<List<Track>> = dao.observeLikedTracks()
+        .map { list -> list.map { it.toTrack() } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    val likedTrackIds: Flow<Set<String>> = dao.observeLikedTracks()
+        .map { list -> list.mapTo(HashSet(list.size)) { it.id } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    val playlists: Flow<List<PlaylistEntity>> = dao.observePlaylists()
+        .distinctUntilChanged()
+
+    val allPlaylistTracks: Flow<Map<Long, List<Track>>> = dao.observeAllPlaylistTracks()
+        .map { rows ->
+            rows.groupBy { it.playlistId }.mapValues { (_, list) -> list.map { it.toTrack() } }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    val localTracks: Flow<List<Track>> = dao.observeLocalFiles()
+        .map { list -> list.map { it.toTrack() } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    val downloadedTracks: Flow<List<Track>> = dao.observeDownloadedTracks()
+        .map { list ->
+            list.filter { OfflineStoragePaths.resolveAudioFile(context, it.localAudioPath) != null }
+                .map { OfflineStoragePaths.toResolvedTrack(context, it) }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val downloadedTrackIds: Flow<Set<String>> = dao.observeDownloadedTracks()
+        .map { list ->
+            list.filter { OfflineStoragePaths.resolveAudioFile(context, it.localAudioPath) != null }
+                .mapTo(HashSet()) { it.id }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val downloadedTotalBytes: Flow<Long> = dao.observeDownloadedTracks()
+        .map { list ->
+            list.filter { OfflineStoragePaths.resolveAudioFile(context, it.localAudioPath) != null }
+                .sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
+    val activeDownloads: StateFlow<Map<String, DownloadTaskState>> = downloadManager.activeDownloads
+
+    val recentHistory: Flow<List<Track>> = dao.observePlayHistory()
+        .map { list ->
+            list.distinctBy { it.trackId }.take(25).map { it.toTrack() }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    val blockedArtists: Flow<List<BlockedArtistEntity>> = dao.observeBlockedArtists()
+        .distinctUntilChanged()
+
+    val listeningStats: Flow<ListeningStatsSummary> = dao.observePlayHistory().map { history ->
+        if (history.isEmpty()) return@map ListeningStatsSummary()
+
+        fun buildWindow(entries: List<PlayHistoryEntity>): ListeningStatsWindow {
+            if (entries.isEmpty()) return ListeningStatsWindow()
+            val totalMs = entries.sumOf { it.playedMs.coerceAtLeast(30_000L) }
+            val topTracks = entries
+                .groupBy { it.trackId }
+                .map { (_, group) -> TrackStat(group.first().toTrack(), group.size) }
+                .sortedByDescending { it.playCount }
+                .take(8)
+            val topArtists = entries
+                .groupBy { it.artist }
+                .map { (artist, group) ->
+                    ArtistStat(
+                        artist = artist,
+                        playCount = group.size,
+                        totalMinutes = (group.sumOf { it.playedMs.coerceAtLeast(30_000L) } / 60_000L)
+                            .toInt()
+                            .coerceAtLeast(1)
+                    )
+                }
+                .sortedByDescending { it.playCount }
+                .take(6)
+            val hours = MutableList(24) { 0 }
+            val hourMs = LongArray(24)
+            entries.forEach { entry ->
+                val h = entry.hourOfDay
+                if (h in 0..23) {
+                    hours[h]++
+                    hourMs[h] += entry.playedMs.coerceAtLeast(30_000L)
+                }
+            }
+            val hourMins = List(24) { idx ->
+                if (hours[idx] == 0) 0 else ((hourMs[idx] + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+            }
+            return ListeningStatsWindow(
+                totalPlays = entries.size,
+                totalMinutes = (totalMs / 60_000L).toInt().coerceAtLeast(1),
+                uniqueArtists = entries.map { it.artist.lowercase() }.distinct().size,
+                topTracks = topTracks,
+                topArtists = topArtists,
+                hourlyActivity = hours,
+                hourlyMinutes = hourMins
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        val startOfTodayMillis = java.util.Calendar.getInstance().apply {
+            timeInMillis = now
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val sevenDaysAgo = now - 7L * 24L * 60L * 60L * 1000L
+        val thirtyDaysAgo = now - 30L * 24L * 60L * 60L * 1000L
+
+        val allWindow = buildWindow(history)
+        val todayWindow = buildWindow(history.filter { it.playedAt >= startOfTodayMillis })
+        val sevenWindow = buildWindow(history.filter { it.playedAt >= sevenDaysAgo })
+        val thirtyWindow = buildWindow(history.filter { it.playedAt >= thirtyDaysAgo })
+
+        ListeningStatsSummary(
+            totalPlays = allWindow.totalPlays,
+            totalMinutes = allWindow.totalMinutes,
+            uniqueArtists = allWindow.uniqueArtists,
+            topTracks = allWindow.topTracks,
+            topArtists = allWindow.topArtists,
+            hourlyActivity = allWindow.hourlyActivity,
+            hourlyMinutes = allWindow.hourlyMinutes,
+            today = todayWindow,
+            last7Days = sevenWindow,
+            last30Days = thirtyWindow,
+            allTime = allWindow
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    @Volatile
+    private var shortSongFilterEnabled: Boolean = true
+
+    @Volatile
+    private var shortSongThresholdMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS
+
+    fun updateShortSongRule(enabled: Boolean, thresholdMs: Long) {
+        shortSongFilterEnabled = enabled
+        shortSongThresholdMs = thresholdMs.coerceAtLeast(1_000L)
+    }
+
+    /**
+     * Background cleanup of previously cached short songs in Room so they stop showing
+     * immediately after an app update without requiring the user to clear app data.
+     */
+    suspend fun cleanupCachedShortSongs(
+        minDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS
+    ) = withContext(Dispatchers.IO) {
+        val safeMin = minDurationMs.coerceAtLeast(1_000L)
+        runCatching { dao.deleteShortLocalFiles(safeMin) }
+        runCatching { dao.deleteShortLikedTracks(safeMin) }
+        runCatching { dao.deleteShortPlaylistTracks(safeMin) }
+    }
+
+    suspend fun searchMusic(
+        query: String,
+        limit: Int = 25,
+        country: String? = null
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val online = runCatching { api.searchMusic(query, limit, country) }.getOrDefault(emptyList())
+        if (online.isNotEmpty()) {
+            return@withContext ShortSongFilter.filterTracks(
+                online,
+                enabled = shortSongFilterEnabled,
+                thresholdMs = shortSongThresholdMs
+            )
+        }
+
+        // Offline fallback: search downloaded tracks & local device files
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return@withContext emptyList()
+        val offlineDownloads = dao.getDownloadedTracksSnapshot()
+            .filter { OfflineStoragePaths.resolveAudioFile(context, it.localAudioPath) != null }
+            .map { OfflineStoragePaths.toResolvedTrack(context, it) }
+        val localFiles = dao.getLocalFilesSnapshot().map { it.toTrack() }
+        ShortSongFilter.filterTracks(
+            (offlineDownloads + localFiles),
+            enabled = shortSongFilterEnabled,
+            thresholdMs = shortSongThresholdMs
+        )
+            .filter {
+                it.title.lowercase().contains(q) ||
+                    it.artist.lowercase().contains(q) ||
+                    it.album.lowercase().contains(q)
+            }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
+    suspend fun fetchInterleavedTracks(
+        queries: List<Pair<String, String?>>,
+        perQueryLimit: Int = 8,
+        totalLimit: Int = 14
+    ): List<Track> = api.fetchInterleavedQueries(queries, perQueryLimit, totalLimit)
+
+    suspend fun fetchSimilarTracks(seedTrack: Track, limit: Int = 20): List<Track> =
+        api.fetchSimilarTracks(seedTrack, limit)
+
+    suspend fun fetchLyrics(track: Track): SyncedLyrics? = withContext(Dispatchers.IO) {
+        val offline = dao.getDownloadedTrack(track.id)
+        if (offline != null) {
+            if (offline.lyricsInstrumental) {
+                return@withContext SyncedLyrics(synced = false, instrumental = true, source = "OFFLINE")
+            }
+            if (offline.localLrcContent.isNotBlank()) {
+                if (offline.lyricsSynced) {
+                    val lines = lyricsClient.parseLrcLines(offline.localLrcContent)
+                    if (lines.isNotEmpty()) {
+                        return@withContext SyncedLyrics(
+                            synced = true,
+                            source = "OFFLINE",
+                            lines = lines,
+                            plainText = offline.localLrcContent
+                        )
+                    }
+                } else {
+                    val plainLines = offline.localLrcContent.lines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .map { LyricLine(-1L, it) }
+                    if (plainLines.isNotEmpty()) {
+                        return@withContext SyncedLyrics(
+                            synced = false,
+                            source = "OFFLINE",
+                            lines = plainLines,
+                            plainText = offline.localLrcContent
+                        )
+                    }
+                }
+            }
+        }
+
+        val fetched = lyricsClient.fetchLyrics(track)
+        if (fetched != null && offline != null && offline.localLrcContent.isBlank() && !offline.lyricsInstrumental) {
+            dao.insertDownloadedTrack(
+                offline.copy(
+                    localLrcContent = OfflineDownloadManager.serializeLyrics(fetched),
+                    lyricsSynced = fetched.synced && fetched.lines.isNotEmpty(),
+                    lyricsInstrumental = fetched.instrumental
+                )
+            )
+        }
+        fetched
+    }
+
+    fun downloadTrack(
+        track: Track,
+        preferLowBitrate: Boolean = false,
+        onComplete: ((Boolean, Track) -> Unit)? = null
+    ) {
+        downloadManager.enqueueDownload(track, preferLowBitrate = preferLowBitrate, onComplete = onComplete)
+    }
+
+    fun downloadTracks(tracks: List<Track>, preferLowBitrate: Boolean = false) {
+        downloadManager.enqueueBatchDownload(tracks, preferLowBitrate = preferLowBitrate)
+    }
+
+    fun cancelDownload(trackId: String) {
+        downloadManager.cancelDownload(trackId)
+    }
+
+    suspend fun removeDownload(trackId: String) {
+        downloadManager.removeDownload(trackId)
+    }
+
+    suspend fun getDownloadedTracksSnapshot(): List<Track> = withContext(Dispatchers.IO) {
+        dao.getDownloadedTracksSnapshot()
+            .filter { OfflineStoragePaths.resolveAudioFile(context, it.localAudioPath) != null }
+            .map { OfflineStoragePaths.toResolvedTrack(context, it) }
+    }
+
+    suspend fun getTasteProfile(
+        timeSlot: DayTimeSlot,
+        favoriteArtists: List<String> = emptyList()
+    ): UserTasteProfile {
+        val history = dao.getPlayHistorySnapshot()
+        val liked = dao.getLikedTracksSnapshot()
+        val events = engagementStore.getEventsSnapshot()
+        return TasteRecommendationEngine.buildTasteProfile(
+            history = history,
+            liked = liked,
+            timeSlot = timeSlot,
+            favoriteArtists = favoriteArtists,
+            engagementEvents = events
+        )
+    }
+
+    suspend fun recordPlayEngagement(
+        trackId: String,
+        origin: PlayOrigin,
+        playedFull: Boolean,
+        earlySkip: Boolean,
+        isFavorite: Boolean,
+        hourOfDay: Int,
+        sessionId: Long,
+        offlinePlay: Boolean,
+        privateSession: Boolean,
+        artist: String = "",
+        secondsPlayed: Int = 0,
+        nowMs: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
+        if (privateSession) return@withContext
+        val weight = TasteRecommendationEngine.computePlayWeight(
+            origin = origin,
+            playedFull = playedFull,
+            isFavorite = isFavorite
+        )
+        engagementStore.recordEvent(
+            PlayEngagementEvent(
+                trackId = trackId,
+                dayKey = TasteRecommendationEngine.todayDayKey(nowMs),
+                timestampMs = nowMs,
+                origin = origin,
+                playedFull = playedFull,
+                isFavorite = isFavorite,
+                weight = weight,
+                earlySkip = earlySkip,
+                hourOfDay = hourOfDay,
+                sessionId = sessionId,
+                offlinePlay = offlinePlay,
+                artist = artist,
+                secondsPlayed = secondsPlayed
+            )
+        )
+        if (playedFull || isFavorite) {
+            engagementStore.clearCooldownForTrack(trackId)
+        }
+    }
+
+    suspend fun clearTrackCooldown(trackId: String) = withContext(Dispatchers.IO) {
+        engagementStore.clearCooldownForTrack(trackId)
+    }
+
+    suspend fun computeSmartDownloadPlan(
+        existingSmartIds: Set<String>,
+        manualDownloadIds: Set<String>,
+        alreadyDownloadedIds: Set<String>,
+        pinnedIds: Set<String>,
+        blockedTrackIds: Set<String>,
+        blockedArtists: Set<String>,
+        skipExplicit: Boolean,
+        favoriteArtists: List<String>,
+        discoveryCandidates: List<Track>,
+        coldStartCandidates: List<Track>,
+        limit: Int
+    ): SmartDownloadPlan = withContext(Dispatchers.IO) {
+        val history = dao.getPlayHistorySnapshot()
+        val liked = dao.getLikedTracksSnapshot()
+        val systemPlaylistIds = dao.getPlaylistsSnapshot()
+            .filter {
+                it.name.equals(SMART_DOWNLOADS_PLAYLIST_NAME, ignoreCase = true) ||
+                    it.name.equals(LEGACY_AUTO_DOWNLOADED_PLAYLIST_NAME, ignoreCase = true) ||
+                    it.name.equals(MANUAL_DOWNLOADS_PLAYLIST_NAME, ignoreCase = true)
+            }
+            .map { it.id }
+            .toSet()
+        val userPlaylistTracks = dao.getPlaylistsSnapshot()
+            .filter { it.id !in systemPlaylistIds }
+            .flatMap { dao.getPlaylistTracksSnapshot(it.id) }
+        val events = engagementStore.getEventsSnapshot()
+        val learningState = engagementStore.getLearningState()
+        TasteRecommendationEngine.selectSmartDownloadTracks(
+            history = history,
+            liked = liked,
+            userPlaylistTracks = userPlaylistTracks,
+            events = events,
+            learningState = learningState,
+            existingSmartIds = existingSmartIds,
+            manualDownloadIds = manualDownloadIds,
+            alreadyDownloadedIds = alreadyDownloadedIds,
+            pinnedIds = pinnedIds,
+            blockedTrackIds = blockedTrackIds,
+            blockedArtists = blockedArtists,
+            skipExplicit = skipExplicit,
+            favoriteArtists = favoriteArtists,
+            discoveryCandidates = discoveryCandidates,
+            coldStartCandidates = coldStartCandidates,
+            limit = limit
+        )
+    }
+
+    suspend fun updateSmartDownloadLearning(
+        removedIds: Set<String>,
+        reasons: Map<String, String>
+    ) = withContext(Dispatchers.IO) {
+        engagementStore.updateLearningAfterSync(removedIds = removedIds, reasons = reasons)
+    }
+
+    suspend fun getSmartDownloadReasons(): Map<String, String> = withContext(Dispatchers.IO) {
+        engagementStore.getLearningState().reasons
+    }
+
+    suspend fun getSmartDownloadsTotalBytes(smartIds: Set<String>): Long = withContext(Dispatchers.IO) {
+        if (smartIds.isEmpty()) return@withContext 0L
+        dao.getDownloadedTracksSnapshot()
+            .filter { it.id in smartIds }
+            .sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+    }
+
+    suspend fun resetSmartDownloadLearning() = withContext(Dispatchers.IO) {
+        engagementStore.clear()
+    }
+
+    suspend fun getManualDownloadTrackIds(): Set<String> = withContext(Dispatchers.IO) {
+        val manualPlaylist = dao.getPlaylistsSnapshot().firstOrNull {
+            it.name.equals(MANUAL_DOWNLOADS_PLAYLIST_NAME, ignoreCase = true)
+        } ?: return@withContext emptySet()
+        dao.getPlaylistTracksSnapshot(manualPlaylist.id).map { it.trackId }.toSet()
+    }
+
+    suspend fun hasExistingUserData(): Boolean = withContext(Dispatchers.IO) {
+        dao.getPlayHistorySnapshot().isNotEmpty() ||
+            dao.getLikedTracksSnapshot().isNotEmpty() ||
+            dao.getPlaylistsSnapshot().isNotEmpty() ||
+            dao.getDownloadedTracksSnapshot().isNotEmpty() ||
+            dao.getLocalFilesSnapshot().isNotEmpty()
+    }
+
+    suspend fun resolveArtistAvatar(artistName: String): String = withContext(Dispatchers.IO) {
+        api.resolveArtistAvatar(artistName, country = "IN")
+    }
+
+    suspend fun searchArtistSuggestions(query: String): List<ArtistSuggestion> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        val seen = LinkedHashMap<String, ArtistSuggestion>()
+
+        // 1. Official YouTube Music Artists search (returns real artist profile photos)
+        val officialArtists = runCatching {
+            api.searchArtists(clean, limit = 10, country = "IN")
+        }.getOrDefault(emptyList())
+        officialArtists.forEach { (artistName, avatarUrl) ->
+            val key = artistName.lowercase()
+            if (key !in seen) {
+                seen[key] = ArtistSuggestion(
+                    name = artistName,
+                    category = "Artist",
+                    artworkUrl = avatarUrl
+                )
+            }
+        }
+
+        // 2. Supplement with song-extracted artists if fewer than 6 official results
+        if (seen.size < 6) {
+            val tracks = runCatching { searchMusic(clean, limit = 14, country = "IN") }.getOrDefault(emptyList())
+            tracks.forEach { track ->
+                TasteRecommendationEngine.extractArtists(track.artist).forEach { artistName ->
+                    val key = artistName.lowercase()
+                    if (key !in seen) {
+                        seen[key] = ArtistSuggestion(
+                            name = artistName,
+                            category = TasteRecommendationEngine.detectLanguage(track),
+                            artworkUrl = track.artworkUrl
+                        )
+                    }
+                }
+            }
+        }
+
+        seen.values
+            .sortedByDescending { it.name.contains(clean, ignoreCase = true) }
+            .take(10)
+    }
+
+    suspend fun getPlayHistorySnapshot(): List<PlayHistoryEntity> = withContext(Dispatchers.IO) {
+        dao.getPlayHistorySnapshot()
+    }
+
+    suspend fun getLikedTracksSnapshot(): List<LikedTrackEntity> = withContext(Dispatchers.IO) {
+        dao.getLikedTracksSnapshot()
+    }
+
+    suspend fun getPlaylistsSnapshot(): List<PlaylistEntity> = withContext(Dispatchers.IO) {
+        dao.getPlaylistsSnapshot()
+    }
+
+    suspend fun upsertNamedPlaylist(
+        name: String,
+        description: String,
+        tracks: List<Track>
+    ): Long = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        val existing = dao.getPlaylistsSnapshot().firstOrNull {
+            it.name.equals(cleanName, ignoreCase = true)
+        }
+        val playlistId = existing?.id ?: dao.insertPlaylist(
+            PlaylistEntity(name = cleanName, description = description.trim())
+        )
+        dao.clearPlaylistTracks(playlistId)
+        tracks.distinctBy { it.id }.forEach { track ->
+            dao.insertPlaylistTrack(
+                PlaylistTrackEntity(
+                    playlistId = playlistId,
+                    trackId = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    artworkUrl = track.artworkUrl,
+                    audioUrl = track.audioUrl,
+                    durationMs = track.durationMs,
+                    source = track.source.name,
+                    genre = track.genre,
+                    codecBadge = track.codecBadge,
+                    bitrateKbps = track.bitrateKbps
+                )
+            )
+        }
+        playlistId
+    }
+
+    suspend fun addTrackToNamedPlaylist(
+        name: String,
+        description: String,
+        track: Track
+    ): Long = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        val existing = dao.getPlaylistsSnapshot().firstOrNull {
+            it.name.equals(cleanName, ignoreCase = true)
+        }
+        val playlistId = existing?.id ?: dao.insertPlaylist(
+            PlaylistEntity(name = cleanName, description = description.trim())
+        )
+        dao.insertPlaylistTrack(
+            PlaylistTrackEntity(
+                playlistId = playlistId,
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                artworkUrl = track.artworkUrl,
+                audioUrl = track.audioUrl,
+                durationMs = track.durationMs,
+                source = track.source.name,
+                genre = track.genre,
+                codecBadge = track.codecBadge,
+                bitrateKbps = track.bitrateKbps
+            )
+        )
+        playlistId
+    }
+
+    suspend fun removeTrackFromNamedPlaylist(name: String, trackId: String) = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        val existing = dao.getPlaylistsSnapshot().firstOrNull {
+            it.name.equals(cleanName, ignoreCase = true)
+        } ?: return@withContext
+        dao.removePlaylistTrack(existing.id, trackId)
+    }
+
+    suspend fun migrateLegacySmartDownloadsPlaylistIfNeeded() = withContext(Dispatchers.IO) {
+        val allPlaylists = dao.getPlaylistsSnapshot()
+        val legacy = allPlaylists.firstOrNull {
+            it.name.equals(LEGACY_AUTO_DOWNLOADED_PLAYLIST_NAME, ignoreCase = true)
+        } ?: return@withContext
+        val legacyTracks = dao.getPlaylistTracksSnapshot(legacy.id).map { it.toTrack() }
+        if (legacyTracks.isNotEmpty()) {
+            upsertNamedPlaylist(
+                name = SMART_DOWNLOADS_PLAYLIST_NAME,
+                description = "Auto-updated & downloaded from your most loved songs",
+                tracks = legacyTracks
+            )
+        }
+        dao.clearPlaylistTracks(legacy.id)
+        dao.deletePlaylist(legacy.id)
+    }
+
+    suspend fun getTopLovedTracksForAutoDownload(
+        limit: Int,
+        blockedArtists: Set<String>
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val history = dao.getPlayHistorySnapshot()
+        val liked = dao.getLikedTracksSnapshot()
+        TasteRecommendationEngine.rankLovedTracks(
+            history = history,
+            liked = liked,
+            blockedArtists = blockedArtists,
+            limit = limit
+        )
+    }
+
+    suspend fun toggleLike(track: Track, isCurrentlyLiked: Boolean) {
+        if (isCurrentlyLiked) {
+            dao.deleteLikedTrack(track.id)
+        } else {
+            dao.insertLikedTrack(track.toLikedEntity())
+        }
+    }
+
+    suspend fun createPlaylist(name: String, description: String = ""): Long {
+        val cleanName = InputSanitizer.sanitizeText(name, maxLength = 80, fallback = "Playlist")
+        val cleanDesc = InputSanitizer.sanitizeText(description, maxLength = 240, fallback = "")
+        return dao.insertPlaylist(PlaylistEntity(name = cleanName, description = cleanDesc))
+    }
+
+    suspend fun getAllPlayEventsSnapshot(): List<PlayEngagementEvent> = withContext(Dispatchers.IO) {
+        engagementStore.getAllEventsSnapshot()
+    }
+
+    suspend fun getSmartPlaylistConfigsSnapshot(): Map<Long, SmartPlaylistConfig> = withContext(Dispatchers.IO) {
+        smartPlaylistStore.getAll()
+    }
+
+    suspend fun saveSmartPlaylistConfig(config: SmartPlaylistConfig) = withContext(Dispatchers.IO) {
+        smartPlaylistStore.save(config)
+    }
+
+    suspend fun replacePlaylistTracksOrdered(playlistId: Long, tracks: List<Track>) = withContext(Dispatchers.IO) {
+        dao.clearPlaylistTracks(playlistId)
+        val baseTime = System.currentTimeMillis()
+        tracks.distinctBy { it.id }.forEachIndexed { idx, track ->
+            dao.insertPlaylistTrack(
+                PlaylistTrackEntity(
+                    playlistId = playlistId,
+                    trackId = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    artworkUrl = track.artworkUrl,
+                    audioUrl = track.audioUrl,
+                    durationMs = track.durationMs,
+                    source = track.source.name,
+                    genre = track.genre,
+                    codecBadge = track.codecBadge,
+                    bitrateKbps = track.bitrateKbps,
+                    addedAt = baseTime - idx.toLong()
+                )
+            )
+        }
+    }
+
+    suspend fun deletePlaylist(playlistId: Long) {
+        dao.clearPlaylistTracks(playlistId)
+        dao.deletePlaylist(playlistId)
+        smartPlaylistStore.delete(playlistId)
+    }
+
+    suspend fun addTrackToPlaylist(playlistId: Long, track: Track) {
+        dao.insertPlaylistTrack(
+            PlaylistTrackEntity(
+                playlistId = playlistId,
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                artworkUrl = track.artworkUrl,
+                audioUrl = track.audioUrl,
+                durationMs = track.durationMs,
+                source = track.source.name,
+                genre = track.genre,
+                codecBadge = track.codecBadge,
+                bitrateKbps = track.bitrateKbps
+            )
+        )
+    }
+
+    suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
+        dao.removePlaylistTrack(playlistId, trackId)
+    }
+
+    suspend fun importLocalAudioUris(uris: List<Uri>) {
+        uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val entity = localScanner.extractMetadata(uri)
+            dao.insertLocalFile(entity)
+        }
+    }
+
+    suspend fun removeLocalFile(uriString: String) {
+        dao.deleteLocalFile(uriString)
+    }
+
+    suspend fun recordPlay(track: Track, privateSession: Boolean) {
+        if (privateSession) return
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        dao.insertPlayHistory(
+            PlayHistoryEntity(
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                artworkUrl = track.artworkUrl,
+                audioUrl = track.audioUrl,
+                durationMs = track.durationMs,
+                source = track.source.name,
+                genre = track.genre,
+                codecBadge = track.codecBadge,
+                bitrateKbps = track.bitrateKbps,
+                playedMs = if (track.durationMs > 0) track.durationMs else 180_000L,
+                hourOfDay = hour
+            )
+        )
+    }
+
+    suspend fun clearHistory() {
+        dao.clearPlayHistory()
+        engagementStore.clear()
+    }
+
+    suspend fun blockArtist(artist: String) {
+        val clean = artist.trim()
+        if (clean.isEmpty()) return
+        dao.insertBlockedArtist(BlockedArtistEntity(clean.lowercase(), clean))
+    }
+
+    suspend fun unblockArtist(artistLower: String) {
+        dao.removeBlockedArtist(artistLower)
+    }
+}

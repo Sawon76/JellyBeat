@@ -1,0 +1,113 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ShadeDao {
+    // Liked Tracks
+    @Query("SELECT * FROM liked_tracks ORDER BY likedAt DESC")
+    fun observeLikedTracks(): Flow<List<LikedTrackEntity>>
+
+    @Query("SELECT * FROM liked_tracks ORDER BY likedAt DESC LIMIT 100")
+    suspend fun getLikedTracksSnapshot(): List<LikedTrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLikedTrack(track: LikedTrackEntity)
+
+    @Query("DELETE FROM liked_tracks WHERE id = :id")
+    suspend fun deleteLikedTrack(id: String)
+
+    // Playlists
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    fun observePlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    suspend fun getPlaylistsSnapshot(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY addedAt DESC")
+    suspend fun getPlaylistTracksSnapshot(playlistId: Long): List<PlaylistTrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylist(playlist: PlaylistEntity): Long
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: Long)
+
+    @Query("SELECT * FROM playlist_tracks ORDER BY addedAt DESC")
+    fun observeAllPlaylistTracks(): Flow<List<PlaylistTrackEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylistTrack(track: PlaylistTrackEntity)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
+    suspend fun removePlaylistTrack(playlistId: Long, trackId: String)
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun clearPlaylistTracks(playlistId: Long)
+
+    // Local Audio Files
+    @Query("SELECT * FROM local_files ORDER BY addedAt DESC")
+    fun observeLocalFiles(): Flow<List<LocalFileEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLocalFile(file: LocalFileEntity)
+
+    @Query("DELETE FROM local_files WHERE uriString = :uriString")
+    suspend fun deleteLocalFile(uriString: String)
+
+    // Play History & Stats
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT 200")
+    fun observePlayHistory(): Flow<List<PlayHistoryEntity>>
+
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT 200")
+    suspend fun getPlayHistorySnapshot(): List<PlayHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlayHistory(entry: PlayHistoryEntity)
+
+    @Query("DELETE FROM play_history")
+    suspend fun clearPlayHistory()
+
+    // Blocklist
+    @Query("SELECT * FROM blocked_artists ORDER BY blockedAt DESC")
+    fun observeBlockedArtists(): Flow<List<BlockedArtistEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBlockedArtist(artist: BlockedArtistEntity)
+
+    @Query("DELETE FROM blocked_artists WHERE artistNameLower = :artistLower")
+    suspend fun removeBlockedArtist(artistLower: String)
+
+    // Offline Downloaded Tracks
+    @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
+    fun observeDownloadedTracks(): Flow<List<DownloadedTrackEntity>>
+
+    @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
+    suspend fun getDownloadedTracksSnapshot(): List<DownloadedTrackEntity>
+
+    @Query("SELECT * FROM downloaded_tracks WHERE id = :id LIMIT 1")
+    suspend fun getDownloadedTrack(id: String): DownloadedTrackEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDownloadedTrack(track: DownloadedTrackEntity)
+
+    @Query("DELETE FROM downloaded_tracks WHERE id = :id")
+    suspend fun deleteDownloadedTrack(id: String)
+
+    @Query("SELECT * FROM local_files ORDER BY addedAt DESC")
+    suspend fun getLocalFilesSnapshot(): List<LocalFileEntity>
+
+    // Background cleanup for previously cached short local files (duration known > 0 and < minDurationMs)
+    @Query("DELETE FROM local_files WHERE durationMs > 0 AND durationMs < :minDurationMs")
+    suspend fun deleteShortLocalFiles(minDurationMs: Long): Int
+
+    @Query("DELETE FROM liked_tracks WHERE durationMs > 0 AND durationMs < :minDurationMs")
+    suspend fun deleteShortLikedTracks(minDurationMs: Long): Int
+
+    @Query("DELETE FROM playlist_tracks WHERE durationMs > 0 AND durationMs < :minDurationMs")
+    suspend fun deleteShortPlaylistTracks(minDurationMs: Long): Int
+}

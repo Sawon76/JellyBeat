@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
+    <cache-path
+        name="shared_playlists"
+        path="shared_playlists/" />
+</paths>

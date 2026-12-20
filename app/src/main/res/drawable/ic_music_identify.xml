@@ -1,0 +1,34 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Recognizable Music Identification icon: music note with radiating listening waves -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M11.5,6.5v7.15c-0.46,-0.25 -0.99,-0.4 -1.55,-0.4 -1.74,0 -3.15,1.34 -3.15,3s1.41,3 3.15,3 3.15,-1.34 3.15,-3V9.3h2.4c0.55,0 1,-0.45 1,-1V7.1c0,-0.55 -0.45,-1 -1,-1h-3c-0.55,0 -1,0.45 -1,1z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:pathData="M5.1,8.2A7.8,7.8 0 0,0 5.1,15.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:pathData="M2.6,6.1A11.2,11.2 0 0,0 2.6,17.9" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:pathData="M18.9,8.2A7.8,7.8 0 0,1 18.9,15.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:pathData="M21.4,6.1A11.2,11.2 0 0,1 21.4,17.9" />
+</vector>

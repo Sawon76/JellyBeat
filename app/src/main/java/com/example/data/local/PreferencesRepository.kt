@@ -1,0 +1,568 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.audio.ShortSongFilter
+import com.example.model.EqPreset
+import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.ShadeThemePreset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import org.json.JSONObject
+
+private val Context.shadeDataStore: DataStore<Preferences> by preferencesDataStore(name = "shadetube_prefs")
+
+@Immutable
+data class DislikedTrackInfo(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkUrl: String = ""
+)
+
+data class UserSettings(
+    val themePreset: ShadeThemePreset = ShadeThemePreset.CALM,
+    val accentPreset: AccentPreset = AccentPreset.DEFAULT,
+    val privateSession: Boolean = false,
+    val skipExplicit: Boolean = false,
+    val autoplayRadio: Boolean = true,
+    val playbackSpeed: Float = 1.0f,
+    val eqEnabled: Boolean = false,
+    val eqPreset: EqPreset = EqPreset.FLAT,
+    val eqBandGainsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    val bassBoostStrength: Int = 0,
+    val lyricsOffsetMs: Int = 0,
+    val lastNotifiedUpdateVersionCode: Int = 0,
+    val skipSponsorSegments: Boolean = true,
+    val firstPlayTimestampMs: Long = 0L,
+    val lastSuggestedDayKey: String = "",
+    val autoDownloadPlaylistEnabled: Boolean = false,
+    val autoDownloadPlaylistCount: Int = 20,
+    val autoDownloadedTrackIds: Set<String> = emptySet(),
+    val favoriteArtists: List<String> = emptyList(),
+    val artistOnboardingCompleted: Boolean = false,
+    val lastSmartDownloadSyncDayKey: String = "",
+    val smartDownloadWifiOnly: Boolean = true,
+    val smartDownloadMaxStorageGb: Float = 2.0f,
+    val smartDownloadQuality: String = "saver",
+    val smartDownloadSchedule: String = "daily",
+    val pinnedSmartTrackIds: Set<String> = emptySet(),
+    val blockedSmartTrackIds: Set<String> = emptySet(),
+    val dislikedTracksInfo: Map<String, DislikedTrackInfo> = emptyMap(),
+    val userName: String = "",
+    val streamingQuality: String = "high",
+    val dataSaverEnabled: Boolean = false,
+    val loudnessNormMode: String = "track",
+    val loudnessTargetLevel: String = "normal",
+    val loudnessPreAnalyzeNext: Boolean = true,
+    val pauseOnHeadphonesUnplugged: Boolean = true,
+    val autoResumeOnBluetoothReconnect: Boolean = false,
+    val headsetLongPressAction: String = "none",
+    val hideLockScreenDetails: Boolean = false,
+    val pauseOnOtherAppAudio: Boolean = true,
+    val duckOnNotifications: Boolean = true,
+    val resumeOnWiredConnect: Boolean = false,
+    val btAutoResumeSameDeviceOnly: Boolean = true,
+    val btAutoResumeWindowMin: Int = 10,
+    val resumeAfterCalls: Boolean = true,
+    val saveSearchHistory: Boolean = true,
+    val playSearchFromResults: Boolean = true,
+    val hideShortSongsEnabled: Boolean = true,
+    val minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS
+)
+
+class PreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val THEME = stringPreferencesKey("theme_preset")
+        val ACCENT = stringPreferencesKey("accent_preset")
+        val PRIVATE_SESSION = booleanPreferencesKey("private_session")
+        val SKIP_EXPLICIT = booleanPreferencesKey("skip_explicit")
+        val AUTOPLAY_RADIO = booleanPreferencesKey("autoplay_radio")
+        val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_PRESET = stringPreferencesKey("eq_preset")
+        val EQ_BANDS = stringPreferencesKey("eq_bands")
+        val BASS_BOOST = intPreferencesKey("bass_boost")
+        val LYRICS_OFFSET = intPreferencesKey("lyrics_offset")
+        val LAST_NOTIFIED_UPDATE_VERSION = intPreferencesKey("last_notified_update_version")
+        val SKIP_SPONSOR_SEGMENTS = booleanPreferencesKey("skip_sponsor_segments")
+        val FIRST_PLAY_TIMESTAMP_MS = longPreferencesKey("first_play_timestamp_ms")
+        val LAST_SUGGESTED_DAY_KEY = stringPreferencesKey("last_suggested_day_key")
+        val AUTO_DOWNLOAD_PLAYLIST_ENABLED = booleanPreferencesKey("auto_download_playlist_enabled")
+        val AUTO_DOWNLOAD_PLAYLIST_COUNT = intPreferencesKey("auto_download_playlist_count")
+        val AUTO_DOWNLOADED_TRACK_IDS = stringPreferencesKey("auto_downloaded_track_ids")
+        val FAVORITE_ARTISTS = stringPreferencesKey("favorite_artists")
+        val ARTIST_ONBOARDING_COMPLETED = booleanPreferencesKey("artist_onboarding_completed")
+        val LAST_SMART_DOWNLOAD_SYNC_DAY_KEY = stringPreferencesKey("last_smart_download_sync_day_key")
+        val SMART_DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("smart_download_wifi_only")
+        val SMART_DOWNLOAD_MAX_STORAGE_GB = floatPreferencesKey("smart_download_max_storage_gb")
+        val SMART_DOWNLOAD_QUALITY = stringPreferencesKey("smart_download_quality")
+        val SMART_DOWNLOAD_SCHEDULE = stringPreferencesKey("smart_download_schedule")
+        val PINNED_SMART_TRACK_IDS = stringPreferencesKey("pinned_smart_track_ids")
+        val BLOCKED_SMART_TRACK_IDS = stringPreferencesKey("blocked_smart_track_ids")
+        val DISLIKED_TRACKS_META = stringPreferencesKey("disliked_tracks_meta")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val STREAMING_QUALITY = stringPreferencesKey("streaming_quality")
+        val DATA_SAVER_ENABLED = booleanPreferencesKey("data_saver_enabled")
+        val LOUDNESS_NORM_MODE = stringPreferencesKey("loudness_norm_mode")
+        val LOUDNESS_TARGET_LEVEL = stringPreferencesKey("loudness_target_level")
+        val LOUDNESS_PRE_ANALYZE_NEXT = booleanPreferencesKey("loudness_pre_analyze_next")
+        val PAUSE_ON_UNPLUG = booleanPreferencesKey("pause_on_headphones_unplugged")
+        val BT_AUTO_RESUME = booleanPreferencesKey("auto_resume_bluetooth_reconnect")
+        val HEADSET_LONG_PRESS = stringPreferencesKey("headset_long_press_action")
+        val HIDE_LOCK_SCREEN_DETAILS = booleanPreferencesKey("hide_lock_screen_details")
+        val PAUSE_ON_OTHER_APP_AUDIO = booleanPreferencesKey("pause_on_other_app_audio")
+        val DUCK_ON_NOTIFICATIONS = booleanPreferencesKey("duck_on_notifications")
+        val RESUME_ON_WIRED_CONNECT = booleanPreferencesKey("resume_on_wired_connect")
+        val BT_AUTO_RESUME_SAME_DEVICE = booleanPreferencesKey("bt_auto_resume_same_device")
+        val BT_AUTO_RESUME_WINDOW_MIN = intPreferencesKey("bt_auto_resume_window_min")
+        val RESUME_AFTER_CALLS = booleanPreferencesKey("resume_after_calls")
+        val SAVE_SEARCH_HISTORY = booleanPreferencesKey("save_search_history")
+        val PLAY_SEARCH_FROM_RESULTS = booleanPreferencesKey("play_search_from_results")
+        val HIDE_SHORT_SONGS_ENABLED = booleanPreferencesKey("hide_short_songs_enabled")
+        val MIN_SONG_DURATION_MS = longPreferencesKey("min_song_duration_ms")
+    }
+
+    val settings: Flow<UserSettings> = context.shadeDataStore.data.map { prefs ->
+        val bandList = prefs[Keys.EQ_BANDS]
+            ?.split(",")
+            ?.mapNotNull { it.toIntOrNull() }
+            ?.takeIf { it.size == 5 }
+            ?: listOf(0, 0, 0, 0, 0)
+
+        UserSettings(
+            themePreset = ShadeThemePreset.fromId(prefs[Keys.THEME] ?: ShadeThemePreset.CALM.id),
+            accentPreset = AccentPreset.fromId(prefs[Keys.ACCENT] ?: AccentPreset.DEFAULT.id),
+            privateSession = prefs[Keys.PRIVATE_SESSION] ?: false,
+            skipExplicit = prefs[Keys.SKIP_EXPLICIT] ?: false,
+            autoplayRadio = prefs[Keys.AUTOPLAY_RADIO] ?: true,
+            playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
+            eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
+            eqPreset = EqPreset.fromId(prefs[Keys.EQ_PRESET] ?: EqPreset.FLAT.id),
+            eqBandGainsMb = bandList,
+            bassBoostStrength = prefs[Keys.BASS_BOOST] ?: 0,
+            lyricsOffsetMs = prefs[Keys.LYRICS_OFFSET] ?: 0,
+            lastNotifiedUpdateVersionCode = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0,
+            skipSponsorSegments = prefs[Keys.SKIP_SPONSOR_SEGMENTS] ?: true,
+            firstPlayTimestampMs = prefs[Keys.FIRST_PLAY_TIMESTAMP_MS] ?: 0L,
+            lastSuggestedDayKey = prefs[Keys.LAST_SUGGESTED_DAY_KEY] ?: "",
+            autoDownloadPlaylistEnabled = prefs[Keys.AUTO_DOWNLOAD_PLAYLIST_ENABLED] ?: false,
+            autoDownloadPlaylistCount = (prefs[Keys.AUTO_DOWNLOAD_PLAYLIST_COUNT] ?: 20).coerceIn(5, 100),
+            autoDownloadedTrackIds = prefs[Keys.AUTO_DOWNLOADED_TRACK_IDS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
+            favoriteArtists = prefs[Keys.FAVORITE_ARTISTS]
+                ?.split("||")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinctBy { it.lowercase() }
+                ?: emptyList(),
+            artistOnboardingCompleted = prefs[Keys.ARTIST_ONBOARDING_COMPLETED] ?: false,
+            lastSmartDownloadSyncDayKey = prefs[Keys.LAST_SMART_DOWNLOAD_SYNC_DAY_KEY] ?: "",
+            smartDownloadWifiOnly = prefs[Keys.SMART_DOWNLOAD_WIFI_ONLY] ?: true,
+            smartDownloadMaxStorageGb = (prefs[Keys.SMART_DOWNLOAD_MAX_STORAGE_GB] ?: 2.0f).coerceIn(0.5f, 16.0f),
+            smartDownloadQuality = prefs[Keys.SMART_DOWNLOAD_QUALITY] ?: "saver",
+            smartDownloadSchedule = prefs[Keys.SMART_DOWNLOAD_SCHEDULE] ?: "daily",
+            pinnedSmartTrackIds = parseIdSet(prefs[Keys.PINNED_SMART_TRACK_IDS]),
+            blockedSmartTrackIds = parseIdSet(prefs[Keys.BLOCKED_SMART_TRACK_IDS]),
+            dislikedTracksInfo = parseDislikedMeta(prefs[Keys.DISLIKED_TRACKS_META]),
+            userName = prefs[Keys.USER_NAME]?.trim().orEmpty(),
+            streamingQuality = prefs[Keys.STREAMING_QUALITY] ?: "high",
+            dataSaverEnabled = prefs[Keys.DATA_SAVER_ENABLED] ?: false,
+            loudnessNormMode = prefs[Keys.LOUDNESS_NORM_MODE] ?: "track",
+            loudnessTargetLevel = prefs[Keys.LOUDNESS_TARGET_LEVEL] ?: "normal",
+            loudnessPreAnalyzeNext = prefs[Keys.LOUDNESS_PRE_ANALYZE_NEXT] ?: true,
+            pauseOnHeadphonesUnplugged = prefs[Keys.PAUSE_ON_UNPLUG] ?: true,
+            autoResumeOnBluetoothReconnect = prefs[Keys.BT_AUTO_RESUME] ?: false,
+            headsetLongPressAction = prefs[Keys.HEADSET_LONG_PRESS] ?: "none",
+            hideLockScreenDetails = prefs[Keys.HIDE_LOCK_SCREEN_DETAILS] ?: false,
+            pauseOnOtherAppAudio = prefs[Keys.PAUSE_ON_OTHER_APP_AUDIO] ?: true,
+            duckOnNotifications = prefs[Keys.DUCK_ON_NOTIFICATIONS] ?: true,
+            resumeOnWiredConnect = prefs[Keys.RESUME_ON_WIRED_CONNECT] ?: false,
+            btAutoResumeSameDeviceOnly = prefs[Keys.BT_AUTO_RESUME_SAME_DEVICE] ?: true,
+            btAutoResumeWindowMin = (prefs[Keys.BT_AUTO_RESUME_WINDOW_MIN] ?: 10).coerceIn(1, 60),
+            resumeAfterCalls = prefs[Keys.RESUME_AFTER_CALLS] ?: true,
+            saveSearchHistory = prefs[Keys.SAVE_SEARCH_HISTORY] ?: true,
+            playSearchFromResults = prefs[Keys.PLAY_SEARCH_FROM_RESULTS] ?: true,
+            hideShortSongsEnabled = prefs[Keys.HIDE_SHORT_SONGS_ENABLED] ?: true,
+            minSongDurationMs = (prefs[Keys.MIN_SONG_DURATION_MS] ?: ShortSongFilter.MIN_SONG_DURATION_MS).coerceAtLeast(1_000L)
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun setTheme(preset: ShadeThemePreset) {
+        context.shadeDataStore.edit { it[Keys.THEME] = preset.id }
+    }
+
+    suspend fun setStreamingQuality(quality: String) {
+        val clean = quality.lowercase().takeIf { it in setOf("auto", "low", "medium", "high") } ?: "high"
+        context.shadeDataStore.edit { it[Keys.STREAMING_QUALITY] = clean }
+    }
+
+    suspend fun setDataSaverEnabled(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.DATA_SAVER_ENABLED] = enabled }
+    }
+
+    suspend fun setLoudnessNormMode(mode: String) {
+        val clean = mode.lowercase().takeIf { it in setOf("off", "track", "album") } ?: "track"
+        context.shadeDataStore.edit { it[Keys.LOUDNESS_NORM_MODE] = clean }
+    }
+
+    suspend fun setLoudnessTargetLevel(level: String) {
+        val clean = level.lowercase().takeIf { it in setOf("quiet", "normal", "loud") } ?: "normal"
+        context.shadeDataStore.edit { it[Keys.LOUDNESS_TARGET_LEVEL] = clean }
+    }
+
+    suspend fun setPauseOnHeadphonesUnplugged(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.PAUSE_ON_UNPLUG] = enabled }
+    }
+
+    suspend fun setAutoResumeOnBluetoothReconnect(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.BT_AUTO_RESUME] = enabled }
+    }
+
+    suspend fun setHeadsetLongPressAction(action: String) {
+        val clean = action.lowercase().takeIf { it in setOf("none", "like", "dislike") } ?: "none"
+        context.shadeDataStore.edit { it[Keys.HEADSET_LONG_PRESS] = clean }
+    }
+
+    suspend fun setHideLockScreenDetails(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.HIDE_LOCK_SCREEN_DETAILS] = enabled }
+    }
+
+    suspend fun setPauseOnOtherAppAudio(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.PAUSE_ON_OTHER_APP_AUDIO] = enabled }
+    }
+
+    suspend fun setDuckOnNotifications(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.DUCK_ON_NOTIFICATIONS] = enabled }
+    }
+
+    suspend fun setResumeOnWiredConnect(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.RESUME_ON_WIRED_CONNECT] = enabled }
+    }
+
+    suspend fun setBtAutoResumeSameDeviceOnly(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.BT_AUTO_RESUME_SAME_DEVICE] = enabled }
+    }
+
+    suspend fun setBtAutoResumeWindowMin(minutes: Int) {
+        context.shadeDataStore.edit { it[Keys.BT_AUTO_RESUME_WINDOW_MIN] = minutes.coerceIn(1, 60) }
+    }
+
+    suspend fun setHideShortSongsEnabled(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.HIDE_SHORT_SONGS_ENABLED] = enabled }
+    }
+
+    suspend fun setMinSongDurationMs(durationMs: Long) {
+        context.shadeDataStore.edit { it[Keys.MIN_SONG_DURATION_MS] = durationMs.coerceIn(5_000L, 600_000L) }
+    }
+
+    suspend fun setResumeAfterCalls(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.RESUME_AFTER_CALLS] = enabled }
+    }
+
+    suspend fun setSaveSearchHistory(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.SAVE_SEARCH_HISTORY] = enabled }
+    }
+
+    suspend fun setPlaySearchFromResults(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.PLAY_SEARCH_FROM_RESULTS] = enabled }
+    }
+
+    suspend fun setLoudnessPreAnalyzeNext(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.LOUDNESS_PRE_ANALYZE_NEXT] = enabled }
+    }
+
+    suspend fun setAccent(preset: AccentPreset) {
+        context.shadeDataStore.edit { it[Keys.ACCENT] = preset.id }
+    }
+
+    suspend fun setPrivateSession(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.PRIVATE_SESSION] = enabled }
+    }
+
+    suspend fun setSkipExplicit(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.SKIP_EXPLICIT] = enabled }
+    }
+
+    suspend fun setAutoplayRadio(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.AUTOPLAY_RADIO] = enabled }
+    }
+
+    suspend fun setPlaybackSpeed(speed: Float) {
+        context.shadeDataStore.edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f) }
+    }
+
+    suspend fun setEqEnabled(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setEqPreset(preset: EqPreset) {
+        context.shadeDataStore.edit {
+            it[Keys.EQ_PRESET] = preset.id
+            if (preset != EqPreset.CUSTOM) {
+                it[Keys.EQ_BANDS] = preset.gainsMb.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun setEqBandGains(gainsMb: List<Int>) {
+        context.shadeDataStore.edit {
+            it[Keys.EQ_PRESET] = EqPreset.CUSTOM.id
+            it[Keys.EQ_BANDS] = gainsMb.joinToString(",")
+        }
+    }
+
+    suspend fun setBassBoost(strength: Int) {
+        context.shadeDataStore.edit { it[Keys.BASS_BOOST] = strength.coerceIn(0, 1000) }
+    }
+
+    suspend fun setLyricsOffset(offsetMs: Int) {
+        context.shadeDataStore.edit { it[Keys.LYRICS_OFFSET] = offsetMs.coerceIn(-10000, 10000) }
+    }
+
+    suspend fun setLastNotifiedUpdateVersionCode(versionCode: Int) {
+        context.shadeDataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = versionCode }
+    }
+
+    suspend fun setSkipSponsorSegments(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.SKIP_SPONSOR_SEGMENTS] = enabled }
+    }
+
+    suspend fun recordFirstPlayIfUnset(timestampMs: Long = System.currentTimeMillis()) {
+        context.shadeDataStore.edit { prefs ->
+            if ((prefs[Keys.FIRST_PLAY_TIMESTAMP_MS] ?: 0L) <= 0L) {
+                prefs[Keys.FIRST_PLAY_TIMESTAMP_MS] = timestampMs
+            }
+        }
+    }
+
+    suspend fun setLastSuggestedDayKey(dayKey: String) {
+        context.shadeDataStore.edit { it[Keys.LAST_SUGGESTED_DAY_KEY] = dayKey }
+    }
+
+    suspend fun setLastSmartDownloadSyncDayKey(dayKey: String) {
+        context.shadeDataStore.edit { it[Keys.LAST_SMART_DOWNLOAD_SYNC_DAY_KEY] = dayKey }
+    }
+
+    suspend fun setSmartDownloadWifiOnly(wifiOnly: Boolean) {
+        context.shadeDataStore.edit { it[Keys.SMART_DOWNLOAD_WIFI_ONLY] = wifiOnly }
+    }
+
+    suspend fun setSmartDownloadMaxStorageGb(maxGb: Float) {
+        context.shadeDataStore.edit { it[Keys.SMART_DOWNLOAD_MAX_STORAGE_GB] = maxGb.coerceIn(0.5f, 16.0f) }
+    }
+
+    suspend fun setSmartDownloadQuality(quality: String) {
+        context.shadeDataStore.edit { it[Keys.SMART_DOWNLOAD_QUALITY] = quality }
+    }
+
+    suspend fun setSmartDownloadSchedule(schedule: String) {
+        context.shadeDataStore.edit { it[Keys.SMART_DOWNLOAD_SCHEDULE] = schedule }
+    }
+
+    suspend fun togglePinnedSmartTrack(trackId: String): Boolean {
+        var nowPinned = false
+        context.shadeDataStore.edit { prefs ->
+            val current = parseIdSet(prefs[Keys.PINNED_SMART_TRACK_IDS]).toMutableSet()
+            if (trackId in current) {
+                current.remove(trackId)
+                nowPinned = false
+            } else {
+                current.add(trackId)
+                nowPinned = true
+                val blocked = parseIdSet(prefs[Keys.BLOCKED_SMART_TRACK_IDS]).toMutableSet()
+                if (blocked.remove(trackId)) {
+                    prefs[Keys.BLOCKED_SMART_TRACK_IDS] = blocked.joinToString(",")
+                }
+            }
+            prefs[Keys.PINNED_SMART_TRACK_IDS] = current.joinToString(",")
+        }
+        return nowPinned
+    }
+
+    suspend fun blockSmartTrack(
+        trackId: String,
+        title: String = "",
+        artist: String = "",
+        artworkUrl: String = ""
+    ) {
+        context.shadeDataStore.edit { prefs ->
+            val blocked = parseIdSet(prefs[Keys.BLOCKED_SMART_TRACK_IDS]).toMutableSet()
+            blocked.add(trackId)
+            prefs[Keys.BLOCKED_SMART_TRACK_IDS] = blocked.joinToString(",")
+            val pinned = parseIdSet(prefs[Keys.PINNED_SMART_TRACK_IDS]).toMutableSet()
+            if (pinned.remove(trackId)) {
+                prefs[Keys.PINNED_SMART_TRACK_IDS] = pinned.joinToString(",")
+            }
+            if (title.isNotBlank() || artist.isNotBlank()) {
+                val meta = parseDislikedMeta(prefs[Keys.DISLIKED_TRACKS_META]).toMutableMap()
+                meta[trackId] = DislikedTrackInfo(
+                    id = trackId,
+                    title = title.trim().take(120),
+                    artist = artist.trim().take(100),
+                    artworkUrl = artworkUrl.trim().take(320)
+                )
+                prefs[Keys.DISLIKED_TRACKS_META] = encodeDislikedMeta(meta)
+            }
+        }
+    }
+
+    suspend fun unblockSmartTrack(trackId: String) {
+        context.shadeDataStore.edit { prefs ->
+            val blocked = parseIdSet(prefs[Keys.BLOCKED_SMART_TRACK_IDS]).toMutableSet()
+            blocked.remove(trackId)
+            prefs[Keys.BLOCKED_SMART_TRACK_IDS] = blocked.joinToString(",")
+            val meta = parseDislikedMeta(prefs[Keys.DISLIKED_TRACKS_META]).toMutableMap()
+            if (meta.remove(trackId) != null) {
+                prefs[Keys.DISLIKED_TRACKS_META] = encodeDislikedMeta(meta)
+            }
+        }
+    }
+
+    private fun parseDislikedMeta(raw: String?): Map<String, DislikedTrackInfo> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, DislikedTrackInfo>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val obj = root.optJSONObject(id) ?: continue
+                out[id] = DislikedTrackInfo(
+                    id = id,
+                    title = obj.optString("t", ""),
+                    artist = obj.optString("a", ""),
+                    artworkUrl = obj.optString("u", "")
+                )
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeDislikedMeta(map: Map<String, DislikedTrackInfo>): String {
+        val root = JSONObject()
+        map.entries.take(300).forEach { (id, info) ->
+            root.put(
+                id,
+                JSONObject().apply {
+                    put("t", info.title)
+                    put("a", info.artist)
+                    if (info.artworkUrl.isNotBlank()) put("u", info.artworkUrl)
+                }
+            )
+        }
+        return root.toString()
+    }
+
+    suspend fun setUserName(name: String): Boolean {
+        val clean = name.trim()
+        if (!isValidUserName(clean)) return false
+        context.shadeDataStore.edit { it[Keys.USER_NAME] = clean }
+        return true
+    }
+
+    suspend fun resetSmartDownloadLearning() {
+        context.shadeDataStore.edit { prefs ->
+            prefs.remove(Keys.LAST_SMART_DOWNLOAD_SYNC_DAY_KEY)
+            prefs.remove(Keys.BLOCKED_SMART_TRACK_IDS)
+        }
+    }
+
+    private fun parseIdSet(raw: String?): Set<String> {
+        return raw?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    suspend fun setAutoDownloadPlaylistEnabled(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.AUTO_DOWNLOAD_PLAYLIST_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoDownloadPlaylistCount(count: Int) {
+        context.shadeDataStore.edit { it[Keys.AUTO_DOWNLOAD_PLAYLIST_COUNT] = count.coerceIn(5, 100) }
+    }
+
+    suspend fun setAutoDownloadedTrackIds(trackIds: Set<String>) {
+        context.shadeDataStore.edit {
+            it[Keys.AUTO_DOWNLOADED_TRACK_IDS] = trackIds.joinToString(",")
+        }
+    }
+
+    suspend fun hasAnySavedPreferences(): Boolean {
+        return context.shadeDataStore.data.first().asMap().isNotEmpty()
+    }
+
+    suspend fun setArtistOnboardingCompleted(completed: Boolean) {
+        context.shadeDataStore.edit { it[Keys.ARTIST_ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setFavoriteArtists(artists: List<String>) {
+        val cleaned = artists
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        context.shadeDataStore.edit {
+            it[Keys.FAVORITE_ARTISTS] = cleaned.joinToString("||")
+        }
+    }
+
+    suspend fun addFavoriteArtist(artist: String) {
+        val clean = artist.trim()
+        if (clean.isEmpty()) return
+        context.shadeDataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_ARTISTS]
+                ?.split("||")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableList()
+                ?: mutableListOf()
+            if (current.none { it.equals(clean, ignoreCase = true) }) {
+                current.add(0, clean)
+            }
+            prefs[Keys.FAVORITE_ARTISTS] = current.joinToString("||")
+        }
+    }
+
+    suspend fun removeFavoriteArtist(artist: String) {
+        val target = artist.trim()
+        if (target.isEmpty()) return
+        context.shadeDataStore.edit { prefs ->
+            val updated = prefs[Keys.FAVORITE_ARTISTS]
+                ?.split("||")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(target, ignoreCase = true) }
+                ?: emptyList()
+            prefs[Keys.FAVORITE_ARTISTS] = updated.joinToString("||")
+        }
+    }
+
+    companion object {
+        const val MIN_NAME_LENGTH = 4
+        const val MAX_NAME_LENGTH = 15
+
+        fun isValidUserName(name: String): Boolean {
+            val len = name.trim().length
+            return len in MIN_NAME_LENGTH..MAX_NAME_LENGTH
+        }
+    }
+}

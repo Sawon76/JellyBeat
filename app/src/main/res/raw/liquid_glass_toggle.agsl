@@ -1,0 +1,142 @@
+uniform float2 resolution;
+uniform float4 trackBounds;       // (left, top, right, bottom) of the 58x27dp track in host px
+uniform float trackCornerRadius;
+uniform float4 trackColor;        // Premultiplied or straight RGBA of current track color
+uniform float checkedColorMix;    // 0 = grey unchecked, 1 = vivid accent/green checked
+uniform float2 lensCenter;
+uniform float2 lensHalfSize;
+uniform float lensCornerRadius;
+uniform float glassAmount;        // 0 = resting white pill, 1 = clear 3D refractive glass lens
+uniform float borderWidth;        // ~1dp in px
+
+// Signed distance to a rounded rectangle (capsule when r == b.y)
+float sdRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Safe outward normal via central finite differences with epsilon guard
+float2 sdNormal(float2 p, float2 b, float r) {
+    float eps = 0.8;
+    float dx = sdRoundedBox(p + float2(eps, 0.0), b, r) - sdRoundedBox(p - float2(eps, 0.0), b, r);
+    float dy = sdRoundedBox(p + float2(0.0, eps), b, r) - sdRoundedBox(p - float2(0.0, eps), b, r);
+    return normalize(float2(dx, dy) + float2(1e-5, 1e-5));
+}
+
+half4 premul(half3 rgb, half a) {
+    half ca = clamp(a, half(0.0), half(1.0));
+    return half4(clamp(rgb, half3(0.0), half3(1.0)) * ca, ca);
+}
+
+half4 over(half4 src, half4 dst) {
+    return src + dst * (half(1.0) - src.a);
+}
+
+half4 main(float2 coord) {
+    float2 trackCenter = 0.5 * (trackBounds.xy + trackBounds.zw);
+    float2 trackHalf = 0.5 * (trackBounds.zw - trackBounds.xy);
+    float trackR = min(trackCornerRadius, min(trackHalf.x, trackHalf.y));
+
+    // 1. Base Track Capsule (drawn underneath the thumb / lens)
+    float dTrack = sdRoundedBox(coord - trackCenter, trackHalf, trackR);
+    float trackMask = 1.0 - smoothstep(-0.75, 0.75, dTrack);
+    half3 tRgb = half3(trackColor.rgb);
+    half4 baseLayer = premul(tRgb, half(trackMask * trackColor.a));
+
+    // 2. Thumb / Liquid Glass Lens SDF
+    float2 p = coord - lensCenter;
+    float lensR = min(lensCornerRadius, min(lensHalfSize.x, lensHalfSize.y));
+    float d = sdRoundedBox(p, lensHalfSize, lensR);
+
+    float aa = 0.85;
+    // Soft ambient drop shadow beneath the thumb / glass lens
+    float dShadow = sdRoundedBox(p - float2(0.0, borderWidth * 2.2), lensHalfSize, lensR);
+    float shadowMask = (1.0 - smoothstep(-borderWidth * 2.0, borderWidth * 5.5, dShadow)) * (0.20 + 0.12 * glassAmount);
+    half4 shadowCol = premul(half3(0.0), half(shadowMask));
+    half4 backgroundWithTrack = over(baseLayer, shadowCol);
+
+    if (d > borderWidth + aa) {
+        return backgroundWithTrack;
+    }
+
+    float lensMask = 1.0 - smoothstep(-aa, aa, d);
+    float strictInside = 1.0 - smoothstep(-1.0, 0.0, d);
+
+    // 3. Resting solid white lozenge thumb (Images 1 & 5)
+    half4 whiteThumb = premul(half3(1.0, 1.0, 1.0), half(lensMask));
+    if (glassAmount <= 0.002) {
+        return over(whiteThumb, backgroundWithTrack);
+    }
+
+    // 4. Inflated 3D Refractive Liquid Glass Lens (Images 2, 3 & 4)
+    float2 n = sdNormal(p, lensHalfSize, lensR);
+    float rimDepth = max(lensHalfSize.y * 0.52, 4.0);
+    float rimMask = smoothstep(-rimDepth, 0.0, d) * strictInside;
+    float rimCurve = rimMask * rimMask * (3.0 - 2.0 * rimMask);
+
+    // Convex demagnifying dome + outward bevel refraction:
+    // Shrinks the track inside the lens to ~66% height with rounded endcaps (Images 2 & 4)
+    // and barrel-tapered corners in the middle swipe position (Image 3)!
+    float domeDemag = 1.48;
+    float bevelPush = rimCurve * (lensHalfSize.y * 0.30);
+    float2 rayPt = lensCenter + p * domeDemag + n * bevelPush;
+
+    float dRefractedTrack = sdRoundedBox(rayPt - trackCenter, trackHalf, trackR);
+    float innerTrackMask = 1.0 - smoothstep(-1.1, 1.1, dRefractedTrack);
+
+    // (a) Deep smoked-charcoal glass crescent where rays bend past the track (C-crescents in 2, 3, 4)
+    float wallBevel = smoothstep(-lensHalfSize.y * 0.45, -borderWidth * 1.2, d);
+    half3 darkGlassRgb = mix(half3(0.11, 0.11, 0.125), half3(0.21, 0.21, 0.235), half(wallBevel * 0.85));
+    // Subtle inner bevel specular sheen near left/right curved walls (seen in Images 2, 3, 4)
+    float sideCurveSheen = abs(n.x) * smoothstep(0.35, 0.92, rimMask) * (1.0 - smoothstep(0.88, 1.0, rimMask));
+    darkGlassRgb += half3(0.08 * sideCurveSheen);
+
+    // (b) Refracted inner track seen through the glass dome (slightly enriched & softly shaded at dome edge)
+    half3 innerTrackRgb = mix(tRgb * half(1.06) + half3(0.04), tRgb * half(0.88), half(rimCurve * 0.55));
+    // Subtle bright meniscus along the refracted inner track edge
+    float innerMeniscus = (1.0 - smoothstep(0.0, borderWidth * 2.0, abs(dRefractedTrack))) * 0.08;
+    innerTrackRgb += half3(innerMeniscus);
+
+    half3 glassInteriorRgb = mix(darkGlassRgb, innerTrackRgb, half(innerTrackMask));
+    half glassInteriorAlpha = half(mix(0.86, 0.96, innerTrackMask));
+
+    // (c) Rim light piping: where the lens rim sits directly OVER the underlying track (e.g. left rim in Image 4,
+    //     right rim in Image 2), light from the track pipes up around the curved glass bevel!
+    float overUnderlyingTrack = 1.0 - smoothstep(-borderWidth * 1.5, borderWidth * 4.5, dTrack);
+    float rimGlowBand = smoothstep(-borderWidth * 3.4, -borderWidth * 0.3, d) * strictInside;
+
+    // Top & bottom crisp specular rail (Images 2, 3, 4)
+    float topBotRail = smoothstep(0.45, 0.95, abs(n.y)) * rimGlowBand;
+    // Full perimeter rim glow where underlying track illuminates the glass edge (vivid green left arc in Image 4!)
+    float trackLitRim = overUnderlyingTrack * rimGlowBand;
+
+    half3 neutralSpecRgb = half3(0.78, 0.79, 0.82);
+    half3 accentSpecRgb = clamp(tRgb * half(1.30) + half3(0.18), half3(0.0), half3(1.0));
+    half3 rimSpecColor = mix(neutralSpecRgb, accentSpecRgb, half(overUnderlyingTrack * (0.25 + 0.75 * checkedColorMix)));
+
+    float specStrength = clamp(topBotRail * 0.62 + trackLitRim * (0.30 + 0.52 * checkedColorMix), 0.0, 0.95);
+    glassInteriorRgb = mix(glassInteriorRgb, rimSpecColor, half(specStrength));
+    glassInteriorAlpha = max(glassInteriorAlpha, half(specStrength));
+
+    // (d) Crisp 1dp dark outer glass outline around the entire lens perimeter
+    float darkOutlineBand = (1.0 - smoothstep(0.0, max(borderWidth * 1.05, 0.8), abs(d)));
+    // Keep outer dark outline slightly tinted where bright green track pipes through left edge (Image 4)
+    half3 outlineRgb = mix(
+        half3(0.03, 0.03, 0.04),
+        accentSpecRgb * half(0.55),
+        half(overUnderlyingTrack * checkedColorMix * 0.55)
+    );
+
+    half4 glassLens = premul(glassInteriorRgb, glassInteriorAlpha * half(lensMask));
+    half4 compositedGlass = over(glassLens, backgroundWithTrack);
+
+    // Cross-fade cleanly between resting solid white pill (0) and 3D Liquid Glass lens (1)
+    float whiteFade = clamp(1.0 - glassAmount * 1.35, 0.0, 1.0);
+    half4 restingComp = over(whiteThumb, backgroundWithTrack);
+    half4 blended = mix(compositedGlass, restingComp, half(whiteFade * whiteFade));
+
+    // Apply crisp outer outline scaled by glassAmount
+    half outlineAlpha = half(darkOutlineBand * 0.82 * glassAmount);
+    half4 outlineLayer = premul(outlineRgb, outlineAlpha);
+    return over(outlineLayer, blended);
+}

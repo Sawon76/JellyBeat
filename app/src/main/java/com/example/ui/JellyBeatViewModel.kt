@@ -1,0 +1,2592 @@
+package com.example.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.LoudnessNormalizationMode
+import com.example.audio.LoudnessTargetLevel
+import com.example.audio.PlaybackUiState
+import com.example.audio.QueueRemovalUndo
+import com.example.audio.QueueState
+import com.example.audio.ShadeAudioEngine
+import com.example.data.local.BlockedArtistEntity
+import com.example.audio.ShortSongFilter
+import com.example.data.local.CacheMaintenanceManager
+import com.example.data.local.PlayOrigin
+import com.example.data.local.PlaylistEntity
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.SearchHistoryEntry
+import com.example.data.local.SearchHistoryStore
+import com.example.data.local.ShadeDatabase
+import com.example.data.local.SmartPlaylistConfig
+import com.example.data.local.SmartPlaylistSize
+import com.example.data.local.SmartTimeWindow
+import com.example.data.local.UserSettings
+import com.example.data.local.toTrack
+import com.example.data.remote.DownloadTaskState
+import com.example.data.remote.RuntimeComponentsManager
+import com.example.data.remote.SmartDownloadBlockReason
+import com.example.data.remote.SmartDownloadDeviceGuard
+import com.example.data.repository.ArtistSuggestion
+import com.example.data.repository.DayTimeSlot
+import com.example.data.repository.ListeningStatsSummary
+import com.example.data.repository.OfflineSearchEngine
+import com.example.data.repository.SearchAlbumResult
+import com.example.data.repository.SearchArtistResult
+import com.example.data.repository.SearchFilterChip
+import com.example.data.repository.SearchPlaylistResult
+import com.example.data.repository.SearchSuggestion
+import com.example.data.repository.ShadeRepository
+import com.example.data.repository.SmartArtistOption
+import com.example.data.repository.SmartPlaylistEngine
+import com.example.data.repository.SmartPlaylistPreview
+import com.example.data.repository.SmartPlaylistPreviewTrack
+import com.example.data.repository.SuggestedPlaylist
+import com.example.data.repository.TasteRecommendationEngine
+import com.example.data.repository.UserTasteProfile
+import com.example.model.EqPreset
+import com.example.model.SyncedLyrics
+import com.example.model.Track
+import com.example.model.TrackSource
+import com.example.security.InputSanitizer
+import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.ShadeThemePreset
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
+import com.example.update.InstallLaunchResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+@Immutable
+data class HomeShelf(
+    val title: String,
+    val subtitle: String,
+    val tracks: List<Track>
+)
+
+@Immutable
+data class HomeUiState(
+    val greeting: String = TasteRecommendationEngine.buildDaylistMetadata(
+        DayTimeSlot.fromHour(),
+        UserTasteProfile(0, 0, emptyList(), emptyList(), emptyList(), emptyList(), emptySet())
+    ).greeting,
+    val daylistTitle: String = TasteRecommendationEngine.buildDaylistMetadata(
+        DayTimeSlot.fromHour(),
+        UserTasteProfile(0, 0, emptyList(), emptyList(), emptyList(), emptyList(), emptySet())
+    ).title,
+    val daylistSubtitle: String = TasteRecommendationEngine.buildDaylistMetadata(
+        DayTimeSlot.fromHour(),
+        UserTasteProfile(0, 0, emptyList(), emptyList(), emptyList(), emptyList(), emptySet())
+    ).subtitle,
+    val daylistBadge: String = TasteRecommendationEngine.buildDaylistMetadata(
+        DayTimeSlot.fromHour(),
+        UserTasteProfile(0, 0, emptyList(), emptyList(), emptyList(), emptyList(), emptySet())
+    ).badgeText,
+    val daylistTracks: List<Track> = emptyList(),
+    val shelves: List<HomeShelf> = emptyList(),
+    val suggestedPlaylists: List<SuggestedPlaylist> = emptyList(),
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null
+)
+
+@Immutable
+data class SearchUiState(
+    val query: String = "",
+    val selectedFilter: SearchFilterChip = SearchFilterChip.ALL,
+    val isTypingSuggestions: Boolean = false,
+    val suggestions: List<SearchSuggestion> = emptyList(),
+    val recentSearches: List<SearchHistoryEntry> = emptyList(),
+    val musicResults: List<Track> = emptyList(),
+    val artistResults: List<SearchArtistResult> = emptyList(),
+    val albumResults: List<SearchAlbumResult> = emptyList(),
+    val playlistResults: List<SearchPlaylistResult> = emptyList(),
+    val downloadedResults: List<Track> = emptyList(),
+    val localResults: List<Track> = emptyList(),
+    val likedResults: List<Track> = emptyList(),
+    val isOfflineFallback: Boolean = false,
+    val privateSearchMode: Boolean = false,
+    val isLoading: Boolean = false,
+    val hasSearched: Boolean = false
+)
+
+@Immutable
+data class LyricsUiState(
+    val trackId: String? = null,
+    val isLoading: Boolean = false,
+    val lyrics: SyncedLyrics? = null,
+    val notFound: Boolean = false
+)
+
+class ShadeViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = ShadeDatabase.getInstance(application)
+    private val repository = ShadeRepository(application, database.shadeDao())
+    private val prefs = PreferencesRepository(application)
+    private val searchHistoryStore = SearchHistoryStore(application)
+
+    val settings: StateFlow<UserSettings> = prefs.settings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = UserSettings()
+    )
+
+    val likedTracks: StateFlow<List<Track>> = combine(repository.likedTracks, settings) { list, s ->
+        ShortSongFilter.filterTracks(list, s.hideShortSongsEnabled, s.minSongDurationMs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val likedTrackIds: StateFlow<Set<String>> = likedTracks.map { list ->
+        list.mapTo(HashSet(list.size)) { it.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val playlists: StateFlow<List<PlaylistEntity>> = repository.playlists.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
+    val playlistTracks: StateFlow<Map<Long, List<Track>>> = combine(repository.allPlaylistTracks, settings) { map, s ->
+        if (!s.hideShortSongsEnabled) map
+        else map.mapValues { (_, list) -> ShortSongFilter.filterTracks(list, true, s.minSongDurationMs) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val localTracks: StateFlow<List<Track>> = combine(repository.localTracks, settings) { list, s ->
+        ShortSongFilter.filterTracks(list, s.hideShortSongsEnabled, s.minSongDurationMs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadedTracks: StateFlow<List<Track>> = combine(repository.downloadedTracks, settings) { list, s ->
+        ShortSongFilter.filterTracks(list, s.hideShortSongsEnabled, s.minSongDurationMs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadedTrackIds: StateFlow<Set<String>> = downloadedTracks.map { list ->
+        list.mapTo(HashSet(list.size)) { it.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val downloadedTotalBytes: StateFlow<Long> = repository.downloadedTotalBytes.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), 0L
+    )
+    val activeDownloads: StateFlow<Map<String, DownloadTaskState>> = repository.activeDownloads
+
+    val recentHistory: StateFlow<List<Track>> = combine(repository.recentHistory, settings) { list, s ->
+        ShortSongFilter.filterTracks(list, s.hideShortSongsEnabled, s.minSongDurationMs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val listeningStats: StateFlow<ListeningStatsSummary> = repository.listeningStats.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), ListeningStatsSummary()
+    )
+    val blockedArtists: StateFlow<List<BlockedArtistEntity>> = repository.blockedArtists.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+
+    private val audioEngine = ShadeAudioEngine.getInstance(application)
+    private val updateManager = AppUpdateManager(application)
+
+    val playback: StateFlow<PlaybackUiState> = audioEngine.state
+    val queueState: StateFlow<QueueState> = audioEngine.queueState
+    val playbackPositionMs: StateFlow<Long> = audioEngine.positionMs
+    val pendingPlaylistPickerTrack: StateFlow<Track?> = audioEngine.pendingPlaylistPickerTrack
+
+    private val _queueUndoEvent = MutableStateFlow<QueueRemovalUndo?>(null)
+    val queueUndoEvent: StateFlow<QueueRemovalUndo?> = _queueUndoEvent.asStateFlow()
+
+    fun clearPendingPlaylistPicker() = audioEngine.clearPendingPlaylistPicker()
+
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+
+    private val _homeState = MutableStateFlow(HomeUiState())
+    val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _searchState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private val _lyricsState = MutableStateFlow(LyricsUiState())
+    val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _onboardingResolved = MutableStateFlow(false)
+    val onboardingResolved: StateFlow<Boolean> = _onboardingResolved.asStateFlow()
+
+    private val _showArtistOnboarding = MutableStateFlow(false)
+    val showArtistOnboarding: StateFlow<Boolean> = _showArtistOnboarding.asStateFlow()
+
+    private val _showNameOnboarding = MutableStateFlow(false)
+    val showNameOnboarding: StateFlow<Boolean> = _showNameOnboarding.asStateFlow()
+
+    private val _artistSearchResults = MutableStateFlow<List<ArtistSuggestion>>(emptyList())
+    val artistSearchResults: StateFlow<List<ArtistSuggestion>> = _artistSearchResults.asStateFlow()
+
+    private val _isSearchingArtists = MutableStateFlow(false)
+    val isSearchingArtists: StateFlow<Boolean> = _isSearchingArtists.asStateFlow()
+
+    private val _smartDownloadReasons = MutableStateFlow<Map<String, String>>(emptyMap())
+    val smartDownloadReasons: StateFlow<Map<String, String>> = _smartDownloadReasons.asStateFlow()
+
+    private val _artistAvatars = MutableStateFlow<Map<String, String>>(emptyMap())
+    val artistAvatars: StateFlow<Map<String, String>> = _artistAvatars.asStateFlow()
+
+    private val _smartPlaylistConfigs = MutableStateFlow<Map<Long, SmartPlaylistConfig>>(emptyMap())
+    val smartPlaylistConfigs: StateFlow<Map<Long, SmartPlaylistConfig>> = _smartPlaylistConfigs.asStateFlow()
+
+    private val _smartArtistOptions = MutableStateFlow<List<SmartArtistOption>>(emptyList())
+    val smartArtistOptions: StateFlow<List<SmartArtistOption>> = _smartArtistOptions.asStateFlow()
+
+    private val _smartPlaylistPreview = MutableStateFlow<SmartPlaylistPreview?>(null)
+    val smartPlaylistPreview: StateFlow<SmartPlaylistPreview?> = _smartPlaylistPreview.asStateFlow()
+
+    private val _isGeneratingSmartPreview = MutableStateFlow(false)
+    val isGeneratingSmartPreview: StateFlow<Boolean> = _isGeneratingSmartPreview.asStateFlow()
+
+    private val _appCacheBytes = MutableStateFlow(0L)
+    val appCacheBytes: StateFlow<Long> = _appCacheBytes.asStateFlow()
+
+    private var smartPreviewJob: Job? = null
+
+    private val artistAvatarSemaphore = Semaphore(6)
+    private val inFlightArtistAvatars = ConcurrentHashMap.newKeySet<String>()
+
+    private var searchJob: Job? = null
+    private var artistSearchJob: Job? = null
+    private var artistPlayJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var similarQueueJob: Job? = null
+    private var topUpQueueJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    private var homeFeedJob: Job? = null
+    private var autoDownloadSyncJob: Job? = null
+
+    private var homeRefreshSeed: Int = 0
+    private var lastHomeTimeSlot: DayTimeSlot? = null
+    private var lastHomeTasteFingerprint: String = ""
+    private var tasteChangesSinceHomeRefresh: Int = 0
+
+    // Internal playback origin & completion tracking for engagement weighting (never shown in UI)
+    private val currentSessionId: Long = System.currentTimeMillis()
+    private var pendingOriginTrackId: String? = null
+    private var pendingOrigin: PlayOrigin = PlayOrigin.QUEUE
+    private var activeTrackedTrack: Track? = null
+    private var activeTrackedOrigin: PlayOrigin = PlayOrigin.QUEUE
+    private var activeTrackedDurationMs: Long = 0L
+    private var activeTrackedFinalized: Boolean = false
+
+    init {
+        viewModelScope.launch {
+            settings.collect { s ->
+                repository.updateShortSongRule(s.hideShortSongsEnabled, s.minSongDurationMs)
+                audioEngine.setShortSongRule(s.hideShortSongsEnabled, s.minSongDurationMs)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = prefs.settings.first()
+            if (s.hideShortSongsEnabled) {
+                repository.cleanupCachedShortSongs(s.minSongDurationMs)
+            }
+        }
+        audioEngine.setOnTrackFinishedNaturallyListener { finishedTrack ->
+            val current = activeTrackedTrack
+            if (current != null && current.id == finishedTrack.id && !activeTrackedFinalized) {
+                activeTrackedFinalized = true
+                val origin = activeTrackedOrigin
+                viewModelScope.launch(Dispatchers.IO) {
+                    val isPrivate = settings.value.privateSession
+                    repository.recordPlayEngagement(
+                        trackId = finishedTrack.id,
+                        origin = origin,
+                        playedFull = true,
+                        earlySkip = false,
+                        isFavorite = finishedTrack.id in likedTrackIds.value,
+                        hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                        sessionId = currentSessionId,
+                        offlinePlay = finishedTrack.id in downloadedTrackIds.value,
+                        privateSession = isPrivate,
+                        artist = finishedTrack.artist,
+                        secondsPlayed = ((finishedTrack.durationMs.takeIf { it > 0L } ?: 180_000L) / 1000L).toInt()
+                    )
+                    if (!isPrivate) {
+                        scheduleAutoDownloadedSync()
+                    }
+                }
+            }
+        }
+        audioEngine.setOnTrackStartedListener { track ->
+            val previousTrack = activeTrackedTrack
+            val previousOrigin = activeTrackedOrigin
+            val previousDuration = activeTrackedDurationMs
+            val previousFinalized = activeTrackedFinalized
+            val previousPosition = audioEngine.positionMs.value
+
+            val resolvedOrigin = if (pendingOriginTrackId == track.id) {
+                pendingOriginTrackId = null
+                pendingOrigin
+            } else {
+                PlayOrigin.QUEUE
+            }
+            activeTrackedTrack = track
+            activeTrackedOrigin = resolvedOrigin
+            activeTrackedDurationMs = track.durationMs
+            activeTrackedFinalized = false
+
+            viewModelScope.launch(Dispatchers.IO) {
+                val isPrivate = settings.value.privateSession
+                val hourNow = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                if (previousTrack != null && !previousFinalized) {
+                    val dur = previousDuration.takeIf { it > 0L }
+                        ?: audioEngine.state.value.durationMs.takeIf { it > 0L }
+                        ?: previousTrack.durationMs
+                    val playedFull = dur > 0L && (previousPosition >= (dur * 0.80).toLong() || previousPosition >= dur - 8_000L)
+                    val earlySkip = previousPosition < 30_000L && !playedFull
+                    repository.recordPlayEngagement(
+                        trackId = previousTrack.id,
+                        origin = previousOrigin,
+                        playedFull = playedFull,
+                        earlySkip = earlySkip,
+                        isFavorite = previousTrack.id in likedTrackIds.value,
+                        hourOfDay = hourNow,
+                        sessionId = currentSessionId,
+                        offlinePlay = previousTrack.id in downloadedTrackIds.value,
+                        privateSession = isPrivate,
+                        artist = previousTrack.artist,
+                        secondsPlayed = (previousPosition / 1000L).toInt().coerceAtLeast(0)
+                    )
+                }
+                repository.recordPlay(track, isPrivate)
+                if (!isPrivate) {
+                    prefs.recordFirstPlayIfUnset()
+                    tasteChangesSinceHomeRefresh++
+                    scheduleAutoDownloadedSync()
+                }
+            }
+            loadLyricsForTrack(track)
+            maybeTopUpSimilarQueue(track)
+        }
+        audioEngine.setOnTrackUnplayableListener { badTrack, wasActiveTrack ->
+            removeUnplayableTrackFromUi(badTrack.id, removeFromCurrentSearch = wasActiveTrack)
+        }
+        audioEngine.setOnQueueLowListener { activeTrack ->
+            maybeTopUpSimilarQueue(activeTrack)
+        }
+        observeAudioPreferences()
+        observeFavoriteArtistAvatars()
+        observeTimeOfDayChanges()
+        resolveFirstInstallOnboarding(application)
+        syncDownloadPlaylistsOnStartup()
+        loadAndRefreshSmartPlaylistsOnStartup()
+        scheduleCacheMaintenanceOnStartup(application)
+        RuntimeComponentsManager.getInstance(application).startBackgroundSync()
+        loadHomeFeed()
+        checkForAppUpdate()
+    }
+
+    private fun syncDownloadPlaylistsOnStartup() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.migrateLegacySmartDownloadsPlaylistIfNeeded()
+            val currentPrefs = prefs.settings.first()
+            val downloaded = repository.getDownloadedTracksSnapshot()
+            val manualTracks = downloaded.filter { it.id !in currentPrefs.autoDownloadedTrackIds }
+            if (manualTracks.isNotEmpty()) {
+                manualTracks.forEach { track ->
+                    repository.addTrackToNamedPlaylist(
+                        name = ShadeRepository.MANUAL_DOWNLOADS_PLAYLIST_NAME,
+                        description = "Songs you downloaded for offline listening",
+                        track = track
+                    )
+                }
+            }
+            _smartDownloadReasons.value = repository.getSmartDownloadReasons()
+        }
+    }
+
+    private fun resolveFirstInstallOnboarding(application: Application) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val initialSettings = prefs.settings.first()
+            val hasSavedPrefs = prefs.hasAnySavedPreferences()
+            val hasExistingData = repository.hasExistingUserData()
+            val (firstInstallTime, lastUpdateTime) = runCatching {
+                val info = application.packageManager.getPackageInfo(application.packageName, 0)
+                info.firstInstallTime to info.lastUpdateTime
+            }.getOrDefault(0L to 0L)
+
+            val shouldShow = TasteRecommendationEngine.shouldShowArtistOnboarding(
+                onboardingCompleted = initialSettings.artistOnboardingCompleted,
+                hasSavedPrefs = hasSavedPrefs,
+                hasExistingUserData = hasExistingData,
+                firstInstallTimeMs = firstInstallTime,
+                lastUpdateTimeMs = lastUpdateTime
+            )
+            if (!shouldShow && !initialSettings.artistOnboardingCompleted) {
+                prefs.setArtistOnboardingCompleted(true)
+            }
+            _showNameOnboarding.value = !PreferencesRepository.isValidUserName(initialSettings.userName)
+            _showArtistOnboarding.value = shouldShow
+            _onboardingResolved.value = true
+        }
+    }
+
+    fun completeNameOnboarding(name: String) {
+        val clean = name.trim()
+        if (!PreferencesRepository.isValidUserName(clean)) return
+        viewModelScope.launch {
+            if (prefs.setUserName(clean)) {
+                _showNameOnboarding.value = false
+            }
+        }
+    }
+
+    fun updateUserName(name: String) {
+        val clean = name.trim()
+        if (!PreferencesRepository.isValidUserName(clean)) {
+            showToast("Name must be 4 to 15 characters")
+            return
+        }
+        viewModelScope.launch {
+            if (prefs.setUserName(clean)) {
+                showToast("Updated name to $clean")
+            }
+        }
+    }
+
+    fun completeArtistOnboarding(selectedArtists: List<String>) {
+        viewModelScope.launch {
+            prefs.setFavoriteArtists(selectedArtists)
+            prefs.setArtistOnboardingCompleted(true)
+            _showArtistOnboarding.value = false
+            _artistSearchResults.value = emptyList()
+            loadHomeFeed(forceRefresh = true, silent = false)
+            if (selectedArtists.isNotEmpty()) {
+                showToast("Tuned JellyBeat to ${selectedArtists.size} favorite artist${if (selectedArtists.size > 1) "s" else ""}")
+            }
+        }
+    }
+
+    fun skipArtistOnboarding() {
+        viewModelScope.launch {
+            prefs.setArtistOnboardingCompleted(true)
+            _showArtistOnboarding.value = false
+            _artistSearchResults.value = emptyList()
+        }
+    }
+
+    fun searchArtistsForPicker(query: String) {
+        val trimmed = query.trim()
+        artistSearchJob?.cancel()
+        if (trimmed.isEmpty()) {
+            _artistSearchResults.value = emptyList()
+            _isSearchingArtists.value = false
+            return
+        }
+        val avatarMap = _artistAvatars.value
+        val localMatches = TasteRecommendationEngine.curatedOnboardingArtists.filter {
+            it.name.contains(trimmed, ignoreCase = true) || it.category.contains(trimmed, ignoreCase = true)
+        }.map { item ->
+            val cachedArt = avatarMap[item.name.lowercase(Locale.ROOT)].orEmpty()
+            if (item.artworkUrl.isBlank() && cachedArt.isNotBlank()) item.copy(artworkUrl = cachedArt) else item
+        }
+        _artistSearchResults.value = localMatches
+        artistSearchJob = viewModelScope.launch(Dispatchers.Default) {
+            _isSearchingArtists.value = true
+            delay(260L)
+            val remote = repository.searchArtistSuggestions(trimmed)
+            val discoveredAvatars = remote.mapNotNull { s ->
+                s.artworkUrl.takeIf { it.isNotBlank() }?.let { s.name.lowercase(Locale.ROOT) to it }
+            }
+            if (discoveredAvatars.isNotEmpty()) {
+                _artistAvatars.update { current -> current + discoveredAvatars }
+            }
+            val merged = (remote + localMatches).distinctBy { it.name.lowercase(Locale.ROOT) }
+            _artistSearchResults.value = merged
+            _isSearchingArtists.value = false
+        }
+    }
+
+    fun clearArtistSearchResults() {
+        artistSearchJob?.cancel()
+        _artistSearchResults.value = emptyList()
+        _isSearchingArtists.value = false
+    }
+
+    fun addFavoriteArtist(artistName: String) {
+        val clean = artistName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            prefs.addFavoriteArtist(clean)
+            tasteChangesSinceHomeRefresh++
+            loadHomeFeed(forceRefresh = true, silent = true)
+            showToast("Added $clean to favorite artists")
+        }
+    }
+
+    fun removeFavoriteArtist(artistName: String) {
+        val clean = artistName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            prefs.removeFavoriteArtist(clean)
+            tasteChangesSinceHomeRefresh++
+            loadHomeFeed(forceRefresh = true, silent = true)
+            showToast("Removed $clean from favorite artists")
+        }
+    }
+
+    private fun observeFavoriteArtistAvatars() {
+        viewModelScope.launch {
+            settings
+                .map { it.favoriteArtists }
+                .distinctUntilChanged()
+                .collect { favorites ->
+                    if (favorites.isNotEmpty()) {
+                        preloadArtistAvatars(favorites)
+                    }
+                }
+        }
+        viewModelScope.launch {
+            _showArtistOnboarding
+                .collect { visible ->
+                    if (visible) {
+                        preloadArtistAvatars(TasteRecommendationEngine.curatedOnboardingArtists.map { it.name })
+                    }
+                }
+        }
+    }
+
+    fun preloadArtistAvatars(artistNames: List<String>) {
+        val currentMap = _artistAvatars.value
+        val toFetch = artistNames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .filter { name ->
+                val key = name.lowercase(Locale.ROOT)
+                currentMap[key].isNullOrBlank() && inFlightArtistAvatars.add(key)
+            }
+        if (toFetch.isEmpty()) return
+
+        toFetch.forEach { name ->
+            val key = name.lowercase(Locale.ROOT)
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val url = artistAvatarSemaphore.withPermit {
+                        repository.resolveArtistAvatar(name)
+                    }
+                    if (url.isNotBlank()) {
+                        _artistAvatars.update { existing ->
+                            if (existing[key] == url) existing else existing + (key to url)
+                        }
+                    }
+                } finally {
+                    inFlightArtistAvatars.remove(key)
+                }
+            }
+        }
+    }
+
+    private fun observeAudioPreferences() {
+        viewModelScope.launch {
+            settings
+                .map { s ->
+                    listOf<Any>(
+                        s.playbackSpeed,
+                        s.eqEnabled,
+                        s.eqBandGainsMb,
+                        s.bassBoostStrength,
+                        s.skipSponsorSegments,
+                        s.streamingQuality,
+                        s.dataSaverEnabled,
+                        s.loudnessNormMode,
+                        s.loudnessTargetLevel,
+                        s.loudnessPreAnalyzeNext
+                    )
+                }
+                .distinctUntilChanged()
+                .collectLatest {
+                    val s = settings.value
+                    audioEngine.setPlaybackSpeed(s.playbackSpeed)
+                    audioEngine.applyEqualizer(s.eqEnabled, s.eqBandGainsMb, s.bassBoostStrength)
+                    audioEngine.setSkipSponsorSegments(s.skipSponsorSegments)
+                    audioEngine.setStreamingPreferences(s.streamingQuality, s.dataSaverEnabled)
+                    audioEngine.setConstantVolumePreferences(
+                        mode = LoudnessNormalizationMode.fromId(s.loudnessNormMode),
+                        targetLevel = LoudnessTargetLevel.fromId(s.loudnessTargetLevel),
+                        preAnalyzeNext = s.loudnessPreAnalyzeNext
+                    )
+                }
+        }
+    }
+
+    fun setLoudnessNormMode(mode: String) = viewModelScope.launch {
+        prefs.setLoudnessNormMode(mode)
+    }
+
+    fun setLoudnessTargetLevel(level: String) = viewModelScope.launch {
+        prefs.setLoudnessTargetLevel(level)
+    }
+
+    fun setLoudnessPreAnalyzeNext(enabled: Boolean) = viewModelScope.launch {
+        prefs.setLoudnessPreAnalyzeNext(enabled)
+    }
+
+    fun getLoudnessCacheStats(): Pair<Int, Long> = audioEngine.getLoudnessCacheStats()
+
+    fun clearLoudnessCache() {
+        audioEngine.clearLoudnessCache()
+        showToast("Loudness cache cleared")
+    }
+
+    private fun scheduleCacheMaintenanceOnStartup(application: Application) {
+        viewModelScope.launch(Dispatchers.IO) {
+            // Brief yield so audio cache finishes initializing and startup stays instant
+            delay(4_000L)
+            CacheMaintenanceManager.runDailyMaintenanceIfDue(application, audioEngine)
+            _appCacheBytes.value = CacheMaintenanceManager.computeTotalCacheBytes(application)
+        }
+    }
+
+    fun refreshAppCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _appCacheBytes.value = CacheMaintenanceManager.computeTotalCacheBytes(getApplication())
+        }
+    }
+
+    fun clearAppCache() {
+        viewModelScope.launch {
+            val remaining = CacheMaintenanceManager.clearAllAppCache(getApplication(), audioEngine)
+            _appCacheBytes.value = remaining
+            showToast("Cache cleared (downloads & playlists preserved)")
+        }
+    }
+
+    fun setStreamingQuality(quality: String) = viewModelScope.launch {
+        prefs.setStreamingQuality(quality)
+        val label = when (quality.lowercase()) {
+            "low" -> "Low (Data Saver)"
+            "medium" -> "Medium (128 kbps)"
+            "auto" -> "Auto"
+            else -> "High (Best)"
+        }
+        showToast("Streaming quality set to $label")
+    }
+
+    fun setDataSaverEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefs.setDataSaverEnabled(enabled)
+        showToast(if (enabled) "Data Saver Mode enabled" else "Data Saver Mode disabled")
+    }
+
+    private fun observeTimeOfDayChanges() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                val currentSlot = DayTimeSlot.fromHour()
+                if (lastHomeTimeSlot != null && lastHomeTimeSlot != currentSlot) {
+                    loadHomeFeed(forceRefresh = false, silent = true)
+                }
+            }
+        }
+    }
+
+    fun refreshHomeIfNeeded() {
+        val currentSettings = settings.value
+        if (currentSettings.autoDownloadPlaylistEnabled &&
+            currentSettings.lastSmartDownloadSyncDayKey != TasteRecommendationEngine.todayDayKey()
+        ) {
+            scheduleAutoDownloadedSync(immediate = true)
+        }
+        if (homeFeedJob?.isActive == true) return
+        val currentSlot = DayTimeSlot.fromHour()
+        val timeChanged = lastHomeTimeSlot != null && lastHomeTimeSlot != currentSlot
+        val threshold = if (listeningStats.value.totalPlays <= 3) 1 else 2
+        val tasteChanged = tasteChangesSinceHomeRefresh >= threshold
+        if (timeChanged || tasteChanged) {
+            loadHomeFeed(forceRefresh = false, silent = true)
+        }
+    }
+
+    fun loadHomeFeed(forceRefresh: Boolean = false, silent: Boolean = false) {
+        if (forceRefresh) {
+            homeRefreshSeed++
+        }
+        homeFeedJob?.cancel()
+        homeFeedJob = viewModelScope.launch(Dispatchers.Default) {
+            val timeSlot = DayTimeSlot.fromHour()
+            val currentPrefs = prefs.settings.first()
+            val taste = repository.getTasteProfile(timeSlot, currentPrefs.favoriteArtists)
+            val meta = TasteRecommendationEngine.buildDaylistMetadata(timeSlot, taste)
+
+            _homeState.update {
+                it.copy(
+                    greeting = meta.greeting,
+                    daylistTitle = meta.title,
+                    daylistSubtitle = meta.subtitle,
+                    daylistBadge = meta.badgeText,
+                    isLoading = if (silent && it.shelves.isNotEmpty()) false else true,
+                    errorMessage = null
+                )
+            }
+
+            val seed = homeRefreshSeed
+
+            val (dayTracks, shelves, suggestedPlaylists) = coroutineScope {
+                val daylistQueries = TasteRecommendationEngine.daylistQueries(timeSlot, taste, seed)
+                val dayQueryDeferred = async {
+                    repository.fetchInterleavedTracks(daylistQueries, perQueryLimit = 8, totalLimit = 14)
+                }
+                val daySimilarDeferred = taste.topSeedTracks.firstOrNull()?.let { seedTrack ->
+                    async {
+                        runCatching { repository.fetchSimilarTracks(seedTrack, 12) }.getOrDefault(emptyList())
+                    }
+                }
+
+                val shelvesDeferred = async {
+                    buildHomeShelves(taste, currentPrefs.favoriteArtists, seed)
+                }
+
+                val suggestedDeferred = async {
+                    buildDailySuggestedPlaylists(taste, currentPrefs, seed)
+                }
+
+                val rawDayQuery = filterAllowed(dayQueryDeferred.await())
+                val rawDaySimilar = filterAllowed(daySimilarDeferred?.await().orEmpty())
+                val mergedDayTracks = mergePreferFresh(
+                    primary = rawDaySimilar,
+                    secondary = rawDayQuery,
+                    recentIds = taste.recentTrackIds,
+                    limit = 14
+                )
+
+                Triple(mergedDayTracks, shelvesDeferred.await(), suggestedDeferred.await())
+            }
+
+            if (settings.value.autoDownloadPlaylistEnabled) {
+                scheduleAutoDownloadedSync(immediate = false)
+            }
+
+            lastHomeTimeSlot = timeSlot
+            lastHomeTasteFingerprint = taste.fingerprint
+            tasteChangesSinceHomeRefresh = 0
+
+            val offlineFallback = if (dayTracks.isEmpty() || shelves.isEmpty()) {
+                repository.getDownloadedTracksSnapshot()
+            } else {
+                emptyList()
+            }
+            _homeState.update { current ->
+                val effectiveDaylist = when {
+                    dayTracks.isNotEmpty() -> dayTracks
+                    current.daylistTracks.isNotEmpty() -> current.daylistTracks
+                    else -> offlineFallback.take(14)
+                }
+                val effectiveShelves = when {
+                    shelves.isNotEmpty() -> shelves
+                    current.shelves.isNotEmpty() -> current.shelves
+                    offlineFallback.isNotEmpty() -> listOf(
+                        HomeShelf(
+                            title = "Available Offline",
+                            subtitle = "Your downloaded songs ready without internet",
+                            tracks = offlineFallback
+                        )
+                    )
+                    else -> emptyList()
+                }
+                current.copy(
+                    daylistTracks = effectiveDaylist,
+                    shelves = effectiveShelves,
+                    suggestedPlaylists = suggestedPlaylists.ifEmpty { current.suggestedPlaylists },
+                    isLoading = false,
+                    errorMessage = if (effectiveDaylist.isEmpty() && effectiveShelves.isEmpty()) {
+                        "Unable to reach music catalog. Check your internet connection or play Downloads / Local Files."
+                    } else null
+                )
+            }
+        }
+    }
+
+    private suspend fun buildHomeShelves(
+        taste: UserTasteProfile,
+        favoriteArtists: List<String>,
+        seed: Int
+    ): List<HomeShelf> = coroutineScope {
+        val regionalSpecs = TasteRecommendationEngine.regionalFirstTimeShelfSpecs(seed)
+        val trendingSpec = TasteRecommendationEngine.trendingPopularShelfSpec(seed)
+
+        val trendingDeferred = async {
+            val tracks = filterAllowed(
+                repository.fetchInterleavedTracks(trendingSpec.queries, perQueryLimit = 8, totalLimit = 14)
+            )
+            if (tracks.isNotEmpty()) HomeShelf(trendingSpec.title, trendingSpec.subtitle, tracks) else null
+        }
+
+        // First-time experience: trending + regional Bangladesh & India songs
+        if (!taste.hasTasteData) {
+            val regionalShelves = regionalSpecs.map { spec ->
+                async {
+                    val tracks = filterAllowed(
+                        repository.fetchInterleavedTracks(spec.queries, perQueryLimit = 8, totalLimit = 14)
+                    )
+                    if (tracks.isNotEmpty()) HomeShelf(spec.title, spec.subtitle, tracks) else null
+                }
+            }.awaitAll().filterNotNull()
+            return@coroutineScope buildList {
+                trendingDeferred.await()?.let(::add)
+                addAll(regionalShelves)
+            }
+        }
+
+        // Taste-driven experience: prioritizes user-selected favorite artists + listening history
+        val prioritizedArtists = (favoriteArtists + taste.topArtists)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        val primaryArtist = prioritizedArtists.firstOrNull()
+        val secondaryArtist = prioritizedArtists.getOrNull(1)
+        val topGenre = taste.topGenres.firstOrNull()
+        val seedTracks = taste.topSeedTracks
+
+        // Shelf 1: Made For Your Taste / From Your Favorite Artists
+        val madeForYouDeferred = async {
+            val similarBuckets = seedTracks.take(2).map { seedTrack ->
+                async {
+                    runCatching { repository.fetchSimilarTracks(seedTrack, 12) }.getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten()
+
+            val artistQueries = prioritizedArtists.take(4).map { "$it top songs" to "IN" }
+            val artistTracks = repository.fetchInterleavedTracks(artistQueries, perQueryLimit = 6, totalLimit = 14)
+
+            val combined = mergePreferFresh(
+                primary = filterAllowed(artistTracks),
+                secondary = filterAllowed(similarBuckets),
+                recentIds = taste.recentTrackIds,
+                limit = 14
+            )
+            if (combined.isNotEmpty()) {
+                val inspiredBy = prioritizedArtists.take(3).joinToString(", ")
+                HomeShelf(
+                    title = if (favoriteArtists.isNotEmpty()) "From Your Favorite Artists" else "Made For Your Taste",
+                    subtitle = if (inspiredBy.isNotBlank()) "Top songs & picks from $inspiredBy" else "Personalized from your listening",
+                    tracks = combined
+                )
+            } else null
+        }
+
+        // Shelf 2: Spotlight for Top Selected / Listened Artist
+        val artistSpotlightDeferred = primaryArtist?.let { artist ->
+            async {
+                val relatedFromSeed = seedTracks.firstOrNull {
+                    it.artist.contains(artist, ignoreCase = true)
+                }?.let { matchingSeed ->
+                    runCatching { repository.fetchSimilarTracks(matchingSeed, 14) }.getOrDefault(emptyList())
+                }.orEmpty()
+
+                val directTracks = repository.searchMusic("$artist songs", 12, "IN")
+                val combined = mergePreferFresh(
+                    primary = filterAllowed(directTracks),
+                    secondary = filterAllowed(relatedFromSeed),
+                    recentIds = taste.recentTrackIds,
+                    limit = 14
+                )
+                if (combined.isNotEmpty()) {
+                    val isPicked = favoriteArtists.any { it.equals(artist, ignoreCase = true) }
+                    HomeShelf(
+                        title = if (isPicked) "Because You Picked $artist" else "Because You Listen To $artist",
+                        subtitle = "Top songs & similar tracks matching your vibe",
+                        tracks = combined
+                    )
+                } else null
+            }
+        }
+
+        // Shelf 3: Second favorite artist (always shown if >= 2 artists) or favorite genre
+        val tasteExpansionDeferred = when {
+            secondaryArtist != null && (taste.isEstablished || favoriteArtists.size >= 2) -> async {
+                val secondarySeed = seedTracks.firstOrNull {
+                    it.artist.contains(secondaryArtist, ignoreCase = true)
+                }
+                val similar = secondarySeed?.let {
+                    runCatching { repository.fetchSimilarTracks(it, 12) }.getOrDefault(emptyList())
+                }.orEmpty()
+                val direct = repository.searchMusic("$secondaryArtist songs", 12, "IN")
+                val combined = mergePreferFresh(
+                    primary = filterAllowed(direct),
+                    secondary = filterAllowed(similar),
+                    recentIds = taste.recentTrackIds,
+                    limit = 14
+                )
+                if (combined.isNotEmpty()) {
+                    HomeShelf(
+                        title = "More From $secondaryArtist",
+                        subtitle = "Popular tracks & similar vibe",
+                        tracks = combined
+                    )
+                } else null
+            }
+            taste.isEstablished && topGenre != null -> async {
+                val tracks = filterAllowed(
+                    repository.fetchInterleavedTracks(
+                        listOf("$topGenre hits" to "IN", "$topGenre Bangla Hindi" to "IN"),
+                        perQueryLimit = 8,
+                        totalLimit = 14
+                    )
+                )
+                if (tracks.isNotEmpty()) {
+                    HomeShelf(
+                        title = "$topGenre You'll Love",
+                        subtitle = "Curated around your top genre",
+                        tracks = tracks
+                    )
+                } else null
+            }
+            else -> null
+        }
+
+        val regionalDeferreds = regionalSpecs.take(2).map { spec ->
+            async {
+                val tracks = filterAllowed(
+                    repository.fetchInterleavedTracks(spec.queries, perQueryLimit = 7, totalLimit = 12)
+                )
+                if (tracks.isNotEmpty()) HomeShelf(spec.title, spec.subtitle, tracks) else null
+            }
+        }
+
+        buildList {
+            madeForYouDeferred.await()?.let(::add)
+            trendingDeferred.await()?.let(::add)
+            artistSpotlightDeferred?.await()?.let(::add)
+            tasteExpansionDeferred?.await()?.let(::add)
+            regionalDeferreds.awaitAll().filterNotNull().forEach(::add)
+        }
+    }
+
+    /**
+     * Combines track pools while deduplicating by ID and normalized title, putting fresh
+     * unplayed tracks first so recommendations keep feeling new and relevant.
+     */
+    private fun mergePreferFresh(
+        primary: List<Track>,
+        secondary: List<Track>,
+        recentIds: Set<String>,
+        limit: Int
+    ): List<Track> {
+        val seenIds = mutableSetOf<String>()
+        val seenTitles = mutableSetOf<String>()
+        val fresh = mutableListOf<Track>()
+        val familiar = mutableListOf<Track>()
+
+        fun accept(track: Track) {
+            val titleKey = track.title.lowercase().replace(Regex("""\([^)]*\)|\[[^\]]*]"""), "").trim()
+            if (track.id in seenIds || titleKey.isBlank() || titleKey in seenTitles) return
+            seenIds.add(track.id)
+            seenTitles.add(titleKey)
+            if (track.id in recentIds) {
+                familiar.add(track)
+            } else {
+                fresh.add(track)
+            }
+        }
+
+        var i = 0
+        while (i < maxOf(primary.size, secondary.size)) {
+            if (i < primary.size) accept(primary[i])
+            if (i < secondary.size) accept(secondary[i])
+            i++
+        }
+
+        return (fresh + familiar).take(limit)
+    }
+
+    private fun filterAllowed(tracks: List<Track>): List<Track> {
+        val blocked = blockedArtists.value.map { it.artistNameLower }.toSet()
+        val disliked = settings.value.blockedSmartTrackIds
+        val unplayable = audioEngine.unplayableTrackIds.value
+        val skipExplicit = settings.value.skipExplicit
+        return tracks.filter { t ->
+            t.id !in unplayable &&
+                t.id !in disliked &&
+                (!skipExplicit || !t.isExplicit) &&
+                t.artist.lowercase() !in blocked
+        }
+    }
+
+    /**
+     * Marks a song as disliked ("Not interested") so the app will not suggest or auto-download it again.
+     * Also removes it from Home/Suggested Playlists immediately, removes it from [removeFromPlaylistId]
+     * if provided, and skips to the next song if it is currently playing.
+     */
+    fun dislikeTrack(track: Track, removeFromPlaylistId: Long? = null) {
+        viewModelScope.launch {
+            prefs.blockSmartTrack(track.id, track.title, track.artist, track.artworkUrl)
+            if (track.id in likedTrackIds.value) {
+                repository.toggleLike(track, isCurrentlyLiked = true)
+            }
+            if (removeFromPlaylistId != null) {
+                repository.removeTrackFromPlaylist(removeFromPlaylistId, track.id)
+            }
+            // Immediately remove from Home feed, Daylist, and all Suggested Playlists
+            _homeState.update { home ->
+                val updatedDaylist = home.daylistTracks.filterNot { it.id == track.id }
+                val updatedShelves = home.shelves.mapNotNull { shelf ->
+                    val kept = shelf.tracks.filterNot { it.id == track.id }
+                    if (kept.isEmpty()) null else shelf.copy(tracks = kept)
+                }
+                val updatedPlaylists = home.suggestedPlaylists.mapNotNull { pl ->
+                    val kept = pl.tracks.filterNot { it.id == track.id }
+                    if (kept.isEmpty()) null else pl.copy(tracks = kept)
+                }
+                home.copy(
+                    daylistTracks = updatedDaylist,
+                    shelves = updatedShelves,
+                    suggestedPlaylists = updatedPlaylists
+                )
+            }
+            if (playback.value.currentTrack?.id == track.id) {
+                audioEngine.skipNext()
+            }
+            showToast(
+                if (removeFromPlaylistId != null) {
+                    "Removed & won't suggest \"${track.title}\""
+                } else {
+                    "Won't suggest \"${track.title}\""
+                }
+            )
+        }
+    }
+
+    /**
+     * For Search results: never pre-hide tracks that failed earlier — if the user searches
+     * again, the song remains visible until an explicit attempt to load it fails.
+     */
+    private fun filterAllowedForSearch(tracks: List<Track>): List<Track> {
+        val blocked = blockedArtists.value.map { it.artistNameLower }.toSet()
+        val skipExplicit = settings.value.skipExplicit
+        return tracks.filter { t ->
+            (!skipExplicit || !t.isExplicit) &&
+                t.artist.lowercase() !in blocked
+        }
+    }
+
+    private fun removeUnplayableTrackFromUi(trackId: String, removeFromCurrentSearch: Boolean) {
+        // Always remove unplayable songs from the Home page
+        _homeState.update { home ->
+            val updatedDaylist = home.daylistTracks.filterNot { it.id == trackId }
+            val updatedShelves = home.shelves.mapNotNull { shelf ->
+                val filtered = shelf.tracks.filterNot { it.id == trackId }
+                if (filtered.isEmpty()) null else shelf.copy(tracks = filtered)
+            }
+            home.copy(daylistTracks = updatedDaylist, shelves = updatedShelves)
+        }
+        // Only hide from the active Search list if this track just actually failed to load;
+        // searching again will still show it until it fails to load.
+        if (removeFromCurrentSearch) {
+            _searchState.update { search ->
+                search.copy(musicResults = search.musicResults.filterNot { it.id == trackId })
+            }
+        }
+    }
+
+    // ---- Search ----
+
+    fun loadSearchHistoryIfNeeded() {
+        if (_searchState.value.recentSearches.isNotEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = searchHistoryStore.loadAll()
+            _searchState.update { it.copy(recentSearches = loaded) }
+        }
+    }
+
+    fun selectSearchFilter(chip: SearchFilterChip) {
+        _searchState.update { it.copy(selectedFilter = chip, isTypingSuggestions = false) }
+    }
+
+    fun toggleSearchPrivateMode() {
+        _searchState.update { it.copy(privateSearchMode = !it.privateSearchMode) }
+    }
+
+    fun removeSearchHistoryItem(query: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = searchHistoryStore.remove(query)
+            _searchState.update { it.copy(recentSearches = updated) }
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = searchHistoryStore.clear()
+            _searchState.update { it.copy(recentSearches = updated) }
+        }
+    }
+
+    private fun recordSearchHistoryIfAllowed(query: String, filter: SearchFilterChip) {
+        val s = settings.value
+        if (!s.saveSearchHistory || s.privateSession || _searchState.value.privateSearchMode) return
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = searchHistoryStore.record(clean, filter.name)
+            _searchState.update { it.copy(recentSearches = updated) }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        val editableQuery = InputSanitizer.sanitizeEditableText(query, maxLength = 120)
+        val clean = InputSanitizer.sanitizeText(editableQuery, maxLength = 120, fallback = "")
+        val s = settings.value
+        val allowHistorySuggestions = s.saveSearchHistory && !s.privateSession && !_searchState.value.privateSearchMode
+        val offlinePool = (downloadedTracks.value + localTracks.value + likedTracks.value + recentHistory.value).distinctBy { it.id }
+
+        if (clean.isBlank()) {
+            searchJob?.cancel()
+            _searchState.update {
+                it.copy(
+                    query = editableQuery,
+                    isTypingSuggestions = false,
+                    suggestions = emptyList(),
+                    musicResults = emptyList(),
+                    artistResults = emptyList(),
+                    albumResults = emptyList(),
+                    playlistResults = emptyList(),
+                    downloadedResults = emptyList(),
+                    localResults = emptyList(),
+                    likedResults = emptyList(),
+                    isOfflineFallback = false,
+                    isLoading = false,
+                    hasSearched = false
+                )
+            }
+            return
+        }
+
+        // Instant autocomplete suggestions + instant offline results on every keystroke (0ms)
+        val liveSuggestions = OfflineSearchEngine.buildSuggestions(
+            query = clean,
+            history = _searchState.value.recentSearches,
+            offlineTracks = offlinePool,
+            playlists = playlists.value,
+            dislikedTrackIds = s.blockedSmartTrackIds,
+            useHistory = allowHistorySuggestions
+        )
+        val dlHits = OfflineSearchEngine.searchTracksOffline(clean, downloadedTracks.value)
+        val localHits = OfflineSearchEngine.searchTracksOffline(clean, localTracks.value)
+        val likedHits = OfflineSearchEngine.searchTracksOffline(clean, likedTracks.value)
+        val plHits = OfflineSearchEngine.searchPlaylistsOffline(clean, playlists.value, playlistTracks.value)
+
+        _searchState.update {
+            it.copy(
+                query = editableQuery,
+                isTypingSuggestions = true,
+                suggestions = liveSuggestions,
+                downloadedResults = dlHits,
+                localResults = localHits,
+                likedResults = likedHits,
+                playlistResults = plHits
+            )
+        }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(360L)
+            executeSearch(clean, saveToHistory = false)
+        }
+    }
+
+    fun submitSearch(explicitQuery: String? = null) {
+        val q = InputSanitizer.sanitizeText(explicitQuery ?: _searchState.value.query, maxLength = 120, fallback = "")
+        if (q.isBlank()) return
+        _searchState.update { it.copy(query = q, isTypingSuggestions = false) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            executeSearch(q, saveToHistory = true)
+        }
+    }
+
+    fun playSearchSong(track: Track, resultList: List<Track>) {
+        recordSearchHistoryIfAllowed(_searchState.value.query, _searchState.value.selectedFilter)
+        val queue = if (settings.value.playSearchFromResults && resultList.isNotEmpty()) {
+            resultList
+        } else {
+            listOf(track)
+        }
+        playTrack(track, queue, PlayOrigin.SEARCH)
+    }
+
+    private suspend fun executeSearch(query: String, saveToHistory: Boolean) {
+        if (saveToHistory) {
+            recordSearchHistoryIfAllowed(query, _searchState.value.selectedFilter)
+        }
+        val dlHits = OfflineSearchEngine.searchTracksOffline(query, downloadedTracks.value)
+        val localHits = OfflineSearchEngine.searchTracksOffline(query, localTracks.value)
+        val likedHits = OfflineSearchEngine.searchTracksOffline(query, likedTracks.value)
+        val plHits = OfflineSearchEngine.searchPlaylistsOffline(query, playlists.value, playlistTracks.value)
+
+        _searchState.update {
+            it.copy(
+                isLoading = true,
+                hasSearched = true,
+                isTypingSuggestions = false,
+                downloadedResults = dlHits,
+                localResults = localHits,
+                likedResults = likedHits,
+                playlistResults = plHits
+            )
+        }
+
+        val (onlineSongs, onlineArtists) = coroutineScope {
+            val songsDef = async(Dispatchers.IO) {
+                runCatching { filterAllowedForSearch(repository.searchMusic(query, 30)) }.getOrDefault(emptyList())
+            }
+            val artistsDef = async(Dispatchers.IO) {
+                runCatching { repository.searchArtistSuggestions(query).take(8) }.getOrDefault(emptyList())
+            }
+            songsDef.await() to artistsDef.await()
+        }
+
+        val offlineCombined = (dlHits + localHits + likedHits).distinctBy { it.id }
+        val isOfflineFallback = onlineSongs.isEmpty() && offlineCombined.isNotEmpty()
+        val combinedSongs = if (onlineSongs.isNotEmpty()) {
+            onlineSongs
+        } else {
+            offlineCombined
+        }
+
+        val artistItems = onlineArtists.map { a ->
+            SearchArtistResult(name = a.name, artworkUrl = a.artworkUrl, subtitle = "Artist")
+        }.ifEmpty {
+            combinedSongs
+                .map { it.artist.trim() to it.artworkUrl }
+                .filter { it.first.isNotBlank() }
+                .distinctBy { it.first.lowercase() }
+                .take(6)
+                .map { (name, art) -> SearchArtistResult(name = name, artworkUrl = art, subtitle = "Artist") }
+        }
+
+        val albumItems = OfflineSearchEngine.deriveAlbumsFromTracks(combinedSongs + offlineCombined, query)
+
+        _searchState.update {
+            it.copy(
+                musicResults = combinedSongs,
+                artistResults = artistItems,
+                albumResults = albumItems,
+                playlistResults = plHits,
+                downloadedResults = dlHits,
+                localResults = localHits,
+                likedResults = likedHits,
+                isOfflineFallback = isOfflineFallback,
+                isLoading = false,
+                hasSearched = true
+            )
+        }
+    }
+
+    // ---- Lyrics ----
+
+    private fun loadLyricsForTrack(track: Track) {
+        lyricsJob?.cancel()
+        _lyricsState.value = LyricsUiState(trackId = track.id, isLoading = true)
+        lyricsJob = viewModelScope.launch {
+            val found = repository.fetchLyrics(track)
+            _lyricsState.value = LyricsUiState(
+                trackId = track.id,
+                isLoading = false,
+                lyrics = found,
+                notFound = found == null
+            )
+            // Silently prefetch lyrics for the next track in the queue so it displays in 0ms on advance
+            val snap = playback.value
+            val nextTrack = snap.queue.getOrNull(snap.currentIndex + 1)
+            if (nextTrack != null && nextTrack.id != track.id) {
+                runCatching { repository.fetchLyrics(nextTrack) }
+            }
+        }
+    }
+
+    // ---- Playback Controls ----
+
+    fun playTrack(
+        track: Track,
+        contextQueue: List<Track> = listOf(track),
+        origin: PlayOrigin = PlayOrigin.QUEUE
+    ) {
+        pendingOriginTrackId = track.id
+        pendingOrigin = origin
+        artistPlayJob?.cancel()
+        // Never drop the song the user explicitly clicked; filter only the surrounding queue tracks.
+        val allowedOthers = filterAllowed(contextQueue).filterNot { it.id == track.id }
+        val initialQueue = listOf(track) + allowedOthers
+        audioEngine.playQueue(initialQueue, startIndex = 0, userInitiated = true)
+        if (track.source == TrackSource.MUSIC_CATALOG) {
+            buildSimilarQueueForTrack(track)
+        }
+    }
+
+    /**
+     * Plays songs strictly by [artistName], ensuring the first playing track and the entire
+     * upcoming queue belong to that clicked artist first (never falling back to random artists).
+     */
+    fun playFavoriteArtist(artistName: String) {
+        val cleanArtist = artistName.trim()
+        if (cleanArtist.isEmpty()) return
+
+        similarQueueJob?.cancel()
+        artistPlayJob?.cancel()
+
+        fun matchesArtistStrict(track: Track): Boolean {
+            val extracted = TasteRecommendationEngine.extractArtists(track.artist)
+            return extracted.any { token ->
+                token.equals(cleanArtist, ignoreCase = true) ||
+                    token.contains(cleanArtist, ignoreCase = true) ||
+                    (cleanArtist.length >= 4 && cleanArtist.contains(token, ignoreCase = true) && token.length >= 4)
+            } || track.artist.contains(cleanArtist, ignoreCase = true)
+        }
+
+        fun primaryArtistRank(track: Track): Int {
+            val extracted = TasteRecommendationEngine.extractArtists(track.artist)
+            return when {
+                extracted.firstOrNull()?.equals(cleanArtist, ignoreCase = true) == true -> 3
+                extracted.any { it.equals(cleanArtist, ignoreCase = true) } -> 2
+                track.artist.contains(cleanArtist, ignoreCase = true) -> 1
+                else -> 0
+            }
+        }
+
+        fun dedupeByTitle(tracks: List<Track>): List<Track> {
+            val seenIds = HashSet<String>()
+            val seenTitles = HashSet<String>()
+            return tracks.filter { t ->
+                val titleKey = t.title.lowercase(Locale.ROOT)
+                    .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
+                    .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                seenIds.add(t.id) && (titleKey.isBlank() || seenTitles.add(titleKey))
+            }
+        }
+
+        val homeSnapshot = _homeState.value
+        val localPool = (homeSnapshot.shelves.flatMap { it.tracks } +
+            homeSnapshot.suggestedPlaylists.flatMap { it.tracks } +
+            homeSnapshot.daylistTracks)
+        val localMatches = dedupeByTitle(
+            filterAllowed(localPool)
+                .filter(::matchesArtistStrict)
+                .sortedByDescending(::primaryArtistRank)
+        )
+
+        val startedLocalTrack = localMatches.firstOrNull()
+        if (startedLocalTrack != null) {
+            pendingOriginTrackId = startedLocalTrack.id
+            pendingOrigin = PlayOrigin.HOME
+            audioEngine.playQueue(localMatches, startIndex = 0, userInitiated = true)
+        } else {
+            showToast("Loading $cleanArtist...")
+        }
+
+        artistPlayJob = viewModelScope.launch {
+            val remoteTracks = withContext(Dispatchers.IO) {
+                val primary = runCatching {
+                    repository.searchMusic(cleanArtist, limit = 25, country = "IN")
+                }.getOrDefault(emptyList())
+                val primaryStrict = primary.filter(::matchesArtistStrict)
+                if (primaryStrict.size >= 12) {
+                    primary
+                } else {
+                    val secondary = runCatching {
+                        repository.searchMusic("$cleanArtist songs", limit = 20, country = "IN")
+                    }.getOrDefault(emptyList())
+                    primary + secondary
+                }
+            }
+
+            val allowedRemote = filterAllowed(remoteTracks)
+            val strictRemote = dedupeByTitle(
+                allowedRemote
+                    .filter(::matchesArtistStrict)
+                    .sortedByDescending(::primaryArtistRank)
+            )
+            val combinedStrict = dedupeByTitle(
+                (if (startedLocalTrack != null) listOf(startedLocalTrack) else emptyList()) +
+                    strictRemote +
+                    localMatches
+            )
+
+            val finalQueue = combinedStrict.ifEmpty { dedupeByTitle(allowedRemote) }
+            if (finalQueue.isEmpty()) {
+                if (startedLocalTrack == null) {
+                    showToast("No playable songs found for $cleanArtist")
+                }
+                return@launch
+            }
+
+            if (startedLocalTrack != null && playback.value.currentTrack?.id == startedLocalTrack.id) {
+                val upcoming = finalQueue.filterNot { it.id == startedLocalTrack.id }
+                if (upcoming.isNotEmpty()) {
+                    audioEngine.replaceUpcomingQueue(startedLocalTrack.id, upcoming)
+                }
+            } else {
+                pendingOriginTrackId = finalQueue.first().id
+                pendingOrigin = PlayOrigin.HOME
+                audioEngine.playQueue(finalQueue, startIndex = 0, userInitiated = true)
+            }
+        }
+    }
+
+    /**
+     * Plays an explicit user collection (Offline Downloads, Liked Songs, or a Playlist) while
+     * keeping the collection's upcoming tracks intact in the queue.
+     */
+    fun playCollectionTrack(track: Track, contextQueue: List<Track>) {
+        artistPlayJob?.cancel()
+        similarQueueJob?.cancel()
+        val startIdx = contextQueue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
+        audioEngine.playQueue(contextQueue, startIndex = startIdx, userInitiated = true)
+    }
+
+    private fun buildSimilarQueueForTrack(seedTrack: Track) {
+        similarQueueJob?.cancel()
+        similarQueueJob = viewModelScope.launch {
+            val disliked = settings.value.blockedSmartTrackIds
+            val blockedArtistSet = blockedArtists.value.map { it.artistNameLower }.toSet()
+            val offlineIds = downloadedTrackIds.value
+            val preferOffline = settings.value.dataSaverEnabled
+
+            val similar = if (preferOffline) {
+                val localAndDownloaded = filterAllowed(downloadedTracks.value + localTracks.value)
+                    .filterNot { it.id == seedTrack.id }
+                if (localAndDownloaded.size >= 6) {
+                    localAndDownloaded.shuffled().take(16)
+                } else {
+                    filterAllowed(repository.fetchSimilarTracks(seedTrack, 16))
+                }
+            } else {
+                filterAllowed(repository.fetchSimilarTracks(seedTrack, 20))
+            }
+            if (similar.isEmpty()) return@launch
+            val currentPlayback = playback.value
+            when {
+                currentPlayback.currentTrack?.id == seedTrack.id -> {
+                    audioEngine.replaceUpcomingQueue(
+                        anchorTrackId = seedTrack.id,
+                        upcomingTracks = similar,
+                        dislikedTrackIds = disliked,
+                        blockedArtistNames = blockedArtistSet,
+                        offlineOnly = false,
+                        availableOfflineTrackIds = offlineIds
+                    )
+                }
+                currentPlayback.currentTrack == null -> {
+                    // Seed track was unplayable and disappeared before similar tracks arrived —
+                    // start playing similar tracks automatically with zero warnings.
+                    audioEngine.playQueue(similar, startIndex = 0, userInitiated = false)
+                }
+            }
+        }
+    }
+
+    private fun maybeTopUpSimilarQueue(currentTrack: Track) {
+        val state = playback.value
+        val remainingUpcoming = (state.queue.size - 1 - state.currentIndex).coerceAtLeast(0)
+        if (remainingUpcoming >= 4 || topUpQueueJob?.isActive == true) return
+
+        val disliked = settings.value.blockedSmartTrackIds
+        val blockedArtistSet = blockedArtists.value.map { it.artistNameLower }.toSet()
+        val offlineIds = downloadedTrackIds.value
+        val preferOffline = settings.value.dataSaverEnabled
+
+        topUpQueueJob = viewModelScope.launch {
+            val moreSimilar = if (preferOffline || currentTrack.source == TrackSource.LOCAL_FILE) {
+                filterAllowed(downloadedTracks.value + localTracks.value)
+                    .filterNot { it.id == currentTrack.id }
+                    .shuffled()
+                    .take(12)
+            } else {
+                filterAllowed(repository.fetchSimilarTracks(currentTrack, 16))
+            }
+            if (moreSimilar.isNotEmpty()) {
+                audioEngine.appendUpcomingTracks(
+                    tracks = moreSimilar,
+                    dislikedTrackIds = disliked,
+                    blockedArtistNames = blockedArtistSet,
+                    offlineOnly = preferOffline && currentTrack.source == TrackSource.LOCAL_FILE,
+                    availableOfflineTrackIds = offlineIds
+                )
+            }
+        }
+    }
+
+    fun startSimilarMix(seedTrack: Track) {
+        viewModelScope.launch {
+            val related = filterAllowed(repository.fetchSimilarTracks(seedTrack, 20))
+            val combined = (listOf(seedTrack) + related).distinctBy { it.id }
+            audioEngine.playQueue(combined, startIndex = 0, userInitiated = true, sourceLabel = "Mix: ${seedTrack.title}")
+        }
+    }
+
+    fun addToQueue(track: Track) {
+        audioEngine.addToQueue(track)
+        showToast("Added \"${track.title}\" to queue")
+    }
+
+    fun addCollectionToQueue(tracks: List<Track>, label: String = "Playlist") {
+        val allowed = filterAllowed(tracks)
+        if (allowed.isEmpty()) return
+        audioEngine.addTracksToQueue(allowed)
+        showToast("Added ${allowed.size} songs from \"$label\" to queue")
+    }
+
+    fun playNext(track: Track) {
+        audioEngine.playNextInQueue(track)
+        showToast("\"${track.title}\" will play next")
+    }
+
+    fun playNextCollection(tracks: List<Track>, label: String = "Playlist") {
+        val allowed = filterAllowed(tracks)
+        if (allowed.isEmpty()) return
+        audioEngine.playNextTracks(allowed)
+        showToast("Playing ${allowed.size} songs from \"$label\" next")
+    }
+
+    fun reorderQueueItem(fromIndex: Int, toIndex: Int) {
+        audioEngine.reorderQueueItem(fromIndex, toIndex)
+    }
+
+    fun removeFromQueue(index: Int) {
+        val undo = audioEngine.removeFromQueue(index)
+        if (undo != null) {
+            _queueUndoEvent.value = undo
+        }
+    }
+
+    fun removeQueueItemsByIds(queueItemIds: Set<String>) {
+        val undo = audioEngine.removeQueueItemsByIds(queueItemIds)
+        if (undo != null) {
+            _queueUndoEvent.value = undo
+        }
+    }
+
+    fun moveQueueItemsToTop(queueItemIds: Set<String>) {
+        audioEngine.moveQueueItemsToTop(queueItemIds)
+        showToast("Moved ${queueItemIds.size} song${if (queueItemIds.size == 1) "" else "s"} to top")
+    }
+
+    fun undoLastQueueRemoval() {
+        val restored = audioEngine.undoLastQueueRemoval()
+        _queueUndoEvent.value = null
+        if (restored) {
+            showToast("Queue restored")
+        }
+    }
+
+    fun dismissQueueUndo() {
+        _queueUndoEvent.value = null
+    }
+
+    fun clearQueueKeepingCurrent() {
+        val undo = audioEngine.clearQueueKeepingCurrent()
+        if (undo != null) {
+            _queueUndoEvent.value = undo
+        }
+    }
+
+    fun clearUpcomingQueue() {
+        val undo = audioEngine.clearUpcomingQueue()
+        if (undo != null) {
+            _queueUndoEvent.value = undo
+        }
+    }
+
+    fun saveQueueAsPlaylist(name: String, includeCurrent: Boolean) {
+        val cleanName = InputSanitizer.sanitizeText(name, maxLength = 80, fallback = "")
+        if (cleanName.isBlank()) return
+        val q = queueState.value
+        val tracksToSave = buildList {
+            if (includeCurrent) {
+                q.currentTrack?.let { add(it) }
+            }
+            q.upcomingItems.filterNot { it.isUnavailable }.forEach { add(it.track) }
+        }
+        if (tracksToSave.isEmpty()) {
+            showToast("No songs in queue to save")
+            return
+        }
+        viewModelScope.launch {
+            repository.upsertNamedPlaylist(
+                name = cleanName,
+                description = "Saved from Queue (${tracksToSave.size} songs)",
+                tracks = tracksToSave
+            )
+            showToast("Saved \"$cleanName\" (${tracksToSave.size} songs)")
+        }
+    }
+
+    fun saveQueueItemsToPlaylist(playlistId: Long, playlistName: String, queueItemIds: Set<String>) {
+        val selectedTracks = queueState.value.items
+            .filter { it.queueItemId in queueItemIds && !it.isUnavailable }
+            .map { it.track }
+        if (selectedTracks.isEmpty()) return
+        viewModelScope.launch {
+            selectedTracks.forEach { track ->
+                repository.addTrackToPlaylist(playlistId, track)
+            }
+            showToast("Added ${selectedTracks.size} song${if (selectedTracks.size == 1) "" else "s"} to \"$playlistName\"")
+        }
+    }
+
+    fun jumpToQueueIndex(index: Int) = audioEngine.jumpToQueueIndex(index, userInitiated = true)
+    fun togglePlayPause() = audioEngine.togglePlayPause()
+    fun seekTo(ms: Long) = audioEngine.seekTo(ms)
+    fun setVolume(volume: Float) = audioEngine.setVolume(volume)
+    fun skipNext() = audioEngine.skipNext()
+    fun skipPrevious() = audioEngine.skipPrevious()
+    fun toggleShuffle() = audioEngine.toggleShuffle()
+    fun cycleRepeatMode() = audioEngine.cycleRepeatMode()
+    fun setSleepTimer(minutes: Int) {
+        audioEngine.setSleepTimerMinutes(minutes)
+        showToast(if (minutes > 0) "Sleep timer set for $minutes min" else "Sleep timer turned off")
+    }
+    fun dismissPlaybackStatus() = audioEngine.dismissStatusMessage()
+    fun dismissPlaybackError() = audioEngine.dismissError()
+
+    // ---- Library Actions ----
+
+    fun toggleLike(track: Track) {
+        val currentlyLiked = track.id in likedTrackIds.value
+        viewModelScope.launch {
+            repository.toggleLike(track, currentlyLiked)
+            if (!currentlyLiked) {
+                prefs.recordFirstPlayIfUnset()
+                tasteChangesSinceHomeRefresh++
+            }
+            scheduleAutoDownloadedSync()
+            showToast(if (currentlyLiked) "Removed from Favorites" else "Saved to Favorites")
+        }
+    }
+
+    fun saveSuggestedPlaylist(playlist: SuggestedPlaylist) {
+        viewModelScope.launch {
+            val cleanTitle = playlist.title.trim()
+            val existing = repository.getPlaylistsSnapshot().firstOrNull {
+                it.name.equals(cleanTitle, ignoreCase = true)
+            }
+            if (existing != null) {
+                repository.deletePlaylist(existing.id)
+                showToast("Removed \"$cleanTitle\" from Library")
+            } else if (playlist.tracks.isNotEmpty()) {
+                repository.upsertNamedPlaylist(
+                    name = cleanTitle,
+                    description = playlist.subtitle,
+                    tracks = playlist.tracks
+                )
+                showToast("Saved \"$cleanTitle\" to Library")
+            }
+        }
+    }
+
+    fun createPlaylist(name: String, description: String = "") {
+        val cleanName = InputSanitizer.sanitizeText(name, maxLength = 80, fallback = "")
+        val cleanDesc = InputSanitizer.sanitizeText(description, maxLength = 240, fallback = "")
+        if (cleanName.isBlank()) return
+        viewModelScope.launch {
+            repository.createPlaylist(cleanName, cleanDesc)
+            showToast("Playlist \"$cleanName\" created")
+        }
+    }
+
+    fun saveImportedPlaylist(name: String, description: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val cleanName = InputSanitizer.sanitizeText(name, maxLength = 80, fallback = "Imported Playlist")
+        val cleanDesc = InputSanitizer.sanitizeText(description, maxLength = 240, fallback = "Imported playlist")
+        viewModelScope.launch {
+            repository.upsertNamedPlaylist(
+                name = cleanName,
+                description = cleanDesc,
+                tracks = tracks
+            )
+            showToast("Saved \"$cleanName\" (${tracks.size} tracks)")
+        }
+    }
+
+    fun createPlaylistAndAddTrack(name: String, track: Track) {
+        val cleanName = InputSanitizer.sanitizeText(name, maxLength = 80, fallback = "")
+        if (cleanName.isBlank()) return
+        viewModelScope.launch {
+            val id = repository.createPlaylist(cleanName)
+            repository.addTrackToPlaylist(id, track)
+            showToast("Created \"$cleanName\" & added track")
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            repository.deletePlaylist(playlistId)
+            _smartPlaylistConfigs.update { it - playlistId }
+            showToast("Playlist deleted")
+        }
+    }
+
+    // ---- Smart Playlist Creator, Weekly Auto-Refresh, Pinning & Weighted Shuffle ----
+
+    private fun loadAndRefreshSmartPlaylistsOnStartup() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val configs = repository.getSmartPlaylistConfigsSnapshot()
+            _smartPlaylistConfigs.value = configs
+            val now = System.currentTimeMillis()
+            val due = configs.values.filter { cfg ->
+                cfg.keepUpdated && (now - cfg.lastRefreshedAtMs) >= SmartPlaylistEngine.WEEKLY_REFRESH_INTERVAL_MS
+            }
+            for (cfg in due) {
+                runCatching { refreshSmartPlaylistInternal(cfg, silent = true) }
+            }
+        }
+    }
+
+    fun loadSmartArtistPickerOptions() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val events = repository.getAllPlayEventsSnapshot()
+            val history = repository.getPlayHistorySnapshot()
+            val options = SmartPlaylistEngine.buildPickerArtists(
+                events = events,
+                history = history,
+                favoriteArtists = settings.value.favoriteArtists,
+                artistAvatars = _artistAvatars.value
+            )
+            _smartArtistOptions.value = options
+            preloadArtistAvatars(options.take(16).map { it.name })
+        }
+    }
+
+    fun generateSmartPlaylistPreview(
+        selectedArtists: List<String>,
+        timeWindow: SmartTimeWindow,
+        sizeOption: SmartPlaylistSize,
+        includeSimilarArtists: Boolean,
+        includeFeatured: Boolean
+    ) {
+        smartPreviewJob?.cancel()
+        val cleanArtists = selectedArtists.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.ROOT) }
+        if (cleanArtists.isEmpty()) {
+            _smartPlaylistPreview.value = null
+            _isGeneratingSmartPreview.value = false
+            return
+        }
+        smartPreviewJob = viewModelScope.launch {
+            _isGeneratingSmartPreview.value = true
+            val preview = withContext(Dispatchers.IO) {
+                buildSmartPreviewInternal(
+                    selectedArtists = cleanArtists,
+                    timeWindow = timeWindow,
+                    sizeOption = sizeOption,
+                    includeSimilarArtists = includeSimilarArtists,
+                    includeFeatured = includeFeatured,
+                    pinnedPositions = emptyMap()
+                )
+            }
+            _smartPlaylistPreview.value = preview
+            _isGeneratingSmartPreview.value = false
+        }
+    }
+
+    fun clearSmartPlaylistPreview() {
+        smartPreviewJob?.cancel()
+        _smartPlaylistPreview.value = null
+        _isGeneratingSmartPreview.value = false
+    }
+
+    fun saveSmartPlaylist(
+        name: String,
+        tracks: List<SmartPlaylistPreviewTrack>,
+        selectedArtists: List<String>,
+        timeWindow: SmartTimeWindow,
+        sizeOption: SmartPlaylistSize,
+        includeSimilarArtists: Boolean,
+        includeFeatured: Boolean,
+        keepUpdated: Boolean,
+        downloadForOffline: Boolean
+    ) {
+        val cleanName = name.trim().ifBlank { SmartPlaylistEngine.generateAutoName(selectedArtists, sizeOption) }
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val desc = buildString {
+                append(timeWindow.label)
+                if (keepUpdated) append(" · Auto-updates weekly") else append(" · Snapshot")
+            }
+            val playlistId = withContext(Dispatchers.IO) {
+                val id = repository.createPlaylist(cleanName, desc)
+                repository.replacePlaylistTracksOrdered(id, tracks.map { it.track })
+                val pinned = buildMap {
+                    tracks.forEachIndexed { idx, item ->
+                        if (item.isPinned) put(item.track.id, idx)
+                    }
+                }
+                val counts = tracks.associate { it.track.id to it.validPlayCount }
+                val suggested = tracks.filter { it.isSuggested }.mapTo(HashSet()) { it.track.id }
+                val config = SmartPlaylistConfig(
+                    playlistId = id,
+                    selectedArtists = selectedArtists,
+                    timeWindow = timeWindow,
+                    sizeOption = sizeOption,
+                    includeSimilarArtists = includeSimilarArtists,
+                    includeFeatured = includeFeatured,
+                    keepUpdated = keepUpdated,
+                    pinnedPositions = pinned,
+                    trackPlayCounts = counts,
+                    suggestedTrackIds = suggested,
+                    lastRefreshedAtMs = System.currentTimeMillis()
+                )
+                repository.saveSmartPlaylistConfig(config)
+                _smartPlaylistConfigs.update { it + (id to config) }
+                id
+            }
+            if (downloadForOffline && playlistId > 0L) {
+                downloadTracks(tracks.map { it.track }, cleanName)
+            } else {
+                showToast("Saved Smart Playlist \"$cleanName\"")
+            }
+            clearSmartPlaylistPreview()
+        }
+    }
+
+    fun toggleSmartPlaylistKeepUpdated(playlistId: Long, keepUpdated: Boolean) {
+        val existing = _smartPlaylistConfigs.value[playlistId] ?: return
+        val updated = existing.copy(keepUpdated = keepUpdated)
+        _smartPlaylistConfigs.update { it + (playlistId to updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveSmartPlaylistConfig(updated)
+        }
+        showToast(if (keepUpdated) "Auto-updates weekly enabled" else "Switched to one-time snapshot")
+    }
+
+    fun toggleSmartPlaylistPinTrack(playlistId: Long, trackId: String, currentIndex: Int) {
+        val existing = _smartPlaylistConfigs.value[playlistId] ?: return
+        val updatedPins = existing.pinnedPositions.toMutableMap()
+        val pinnedNow = if (trackId in updatedPins) {
+            updatedPins.remove(trackId)
+            false
+        } else {
+            updatedPins[trackId] = currentIndex.coerceAtLeast(0)
+            true
+        }
+        val updated = existing.copy(pinnedPositions = updatedPins)
+        _smartPlaylistConfigs.update { it + (playlistId to updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveSmartPlaylistConfig(updated)
+        }
+        showToast(if (pinnedNow) "Locked at position #${currentIndex + 1}" else "Unlocked track position")
+    }
+
+    fun refreshSmartPlaylistNow(playlistId: Long) {
+        val existing = _smartPlaylistConfigs.value[playlistId] ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshSmartPlaylistInternal(existing, silent = false)
+        }
+    }
+
+    fun playWeightedShuffle(tracks: List<Track>, playCounts: Map<String, Int>) {
+        if (tracks.isEmpty()) return
+        val shuffled = SmartPlaylistEngine.weightedShuffle(tracks, playCounts)
+        playCollectionTrack(shuffled.first(), shuffled)
+        showToast("Weighted shuffle by plays")
+    }
+
+    private suspend fun refreshSmartPlaylistInternal(config: SmartPlaylistConfig, silent: Boolean) {
+        val preview = buildSmartPreviewInternal(
+            selectedArtists = config.selectedArtists,
+            timeWindow = config.timeWindow,
+            sizeOption = config.sizeOption,
+            includeSimilarArtists = config.includeSimilarArtists,
+            includeFeatured = config.includeFeatured,
+            pinnedPositions = config.pinnedPositions
+        )
+        if (preview.tracks.isEmpty()) return
+        repository.replacePlaylistTracksOrdered(config.playlistId, preview.tracks.map { it.track })
+        val updatedConfig = config.copy(
+            trackPlayCounts = preview.tracks.associate { it.track.id to it.validPlayCount },
+            suggestedTrackIds = preview.tracks.filter { it.isSuggested }.mapTo(HashSet()) { it.track.id },
+            lastRefreshedAtMs = System.currentTimeMillis()
+        )
+        repository.saveSmartPlaylistConfig(updatedConfig)
+        _smartPlaylistConfigs.update { it + (config.playlistId to updatedConfig) }
+        if (!silent) {
+            showToast("Smart Playlist refreshed")
+        }
+    }
+
+    private suspend fun buildSmartPreviewInternal(
+        selectedArtists: List<String>,
+        timeWindow: SmartTimeWindow,
+        sizeOption: SmartPlaylistSize,
+        includeSimilarArtists: Boolean,
+        includeFeatured: Boolean,
+        pinnedPositions: Map<String, Int>
+    ): SmartPlaylistPreview = coroutineScope {
+        val events = repository.getAllPlayEventsSnapshot()
+        val history = repository.getPlayHistorySnapshot()
+
+        val perArtistLimit = when {
+            selectedArtists.size == 1 -> (sizeOption.limit ?: 30).coerceIn(15, 35)
+            else -> ((sizeOption.limit ?: 30) / selectedArtists.size + 6).coerceIn(8, 18)
+        }
+
+        val catalogBuckets = selectedArtists.map { artist ->
+            async(Dispatchers.IO) {
+                runCatching {
+                    repository.searchMusic(artist, limit = perArtistLimit, country = "IN")
+                }.getOrDefault(emptyList())
+                    .filter { SmartPlaylistEngine.matchesSelectedArtists(it, listOf(artist), includeFeatured) }
+            }
+        }.awaitAll()
+
+        // Interleave popular artist tracks so multi-artist suggested fills stay balanced
+        val suggested = mutableListOf<Track>()
+        var round = 0
+        var added = true
+        while (added) {
+            added = false
+            for (bucket in catalogBuckets) {
+                if (round < bucket.size) {
+                    suggested.add(bucket[round])
+                    added = true
+                }
+            }
+            round++
+        }
+
+        if (includeSimilarArtists) {
+            val seedTrack = suggested.firstOrNull()
+                ?: history.firstOrNull { SmartPlaylistEngine.matchesSelectedArtists(it.toTrack(), selectedArtists, includeFeatured) }?.toTrack()
+            if (seedTrack != null) {
+                val similar = runCatching { repository.fetchSimilarTracks(seedTrack, limit = 14) }
+                    .getOrDefault(emptyList())
+                suggested.addAll(similar)
+            }
+        }
+
+        val allowedSuggested = filterAllowed(suggested)
+        SmartPlaylistEngine.buildRankedPreview(
+            selectedArtists = selectedArtists,
+            timeWindow = timeWindow,
+            sizeOption = sizeOption,
+            includeFeatured = includeFeatured,
+            events = events,
+            history = history,
+            suggestedCatalogTracks = allowedSuggested,
+            unplayableTrackIds = audioEngine.unplayableTrackIds.value,
+            pinnedPositions = pinnedPositions
+        )
+    }
+
+    fun addTrackToPlaylist(playlistId: Long, playlistName: String, track: Track) {
+        viewModelScope.launch {
+            repository.addTrackToPlaylist(playlistId, track)
+            showToast("Added to \"$playlistName\"")
+        }
+    }
+
+    fun importLocalFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            repository.importLocalAudioUris(uris)
+            showToast("Imported ${uris.size} local audio file${if (uris.size > 1) "s" else ""}")
+        }
+    }
+
+    fun removeLocalFile(uriString: String) {
+        viewModelScope.launch {
+            repository.removeLocalFile(uriString)
+            showToast("Removed local file from library")
+        }
+    }
+
+    // ---- Offline Downloads ----
+
+    fun downloadTrack(track: Track) {
+        if (track.source == TrackSource.LOCAL_FILE) return
+        if (track.id in downloadedTrackIds.value) {
+            viewModelScope.launch {
+                repository.addTrackToNamedPlaylist(
+                    name = ShadeRepository.MANUAL_DOWNLOADS_PLAYLIST_NAME,
+                    description = "Songs you downloaded for offline listening",
+                    track = track
+                )
+            }
+            showToast("\"${track.title}\" is already in Downloads")
+            return
+        }
+        if (activeDownloads.value.containsKey(track.id)) {
+            showToast("\"${track.title}\" is already downloading")
+            return
+        }
+        showToast("Downloading \"${track.title}\" to Downloads...")
+        repository.downloadTrack(track) { success, finishedTrack ->
+            if (success) {
+                audioEngine.markTrackPlayable(finishedTrack.id)
+                viewModelScope.launch {
+                    repository.addTrackToNamedPlaylist(
+                        name = ShadeRepository.MANUAL_DOWNLOADS_PLAYLIST_NAME,
+                        description = "Songs you downloaded for offline listening",
+                        track = finishedTrack
+                    )
+                }
+            }
+            showToast(
+                if (success) {
+                    "Saved \"${finishedTrack.title}\" to Downloads playlist"
+                } else {
+                    "Could not download \"${finishedTrack.title}\""
+                }
+            )
+        }
+    }
+
+    fun downloadTracks(tracks: List<Track>, collectionLabel: String = "tracks") {
+        val pending = tracks.filter {
+            it.source == TrackSource.MUSIC_CATALOG &&
+                it.id !in downloadedTrackIds.value &&
+                !activeDownloads.value.containsKey(it.id)
+        }
+        if (pending.isEmpty()) {
+            showToast("All $collectionLabel are already downloaded or queued")
+            return
+        }
+        pending.forEach { track ->
+            repository.downloadTrack(track) { success, finishedTrack ->
+                if (success) {
+                    audioEngine.markTrackPlayable(finishedTrack.id)
+                    viewModelScope.launch {
+                        repository.addTrackToNamedPlaylist(
+                            name = ShadeRepository.MANUAL_DOWNLOADS_PLAYLIST_NAME,
+                            description = "Songs you downloaded for offline listening",
+                            track = finishedTrack
+                        )
+                    }
+                }
+            }
+        }
+        showToast("Downloading ${pending.size} song${if (pending.size > 1) "s" else ""} to Downloads...")
+    }
+
+    fun cancelDownload(trackId: String) {
+        repository.cancelDownload(trackId)
+        showToast("Download canceled")
+    }
+
+    fun removeDownload(track: Track) {
+        viewModelScope.launch {
+            repository.removeDownload(track.id)
+            repository.removeTrackFromNamedPlaylist(ShadeRepository.MANUAL_DOWNLOADS_PLAYLIST_NAME, track.id)
+            repository.removeTrackFromNamedPlaylist(ShadeRepository.SMART_DOWNLOADS_PLAYLIST_NAME, track.id)
+            showToast("Removed offline download for \"${track.title}\"")
+        }
+    }
+
+    fun toggleDownload(track: Track) {
+        when {
+            activeDownloads.value.containsKey(track.id) -> cancelDownload(track.id)
+            track.id in downloadedTrackIds.value -> removeDownload(track)
+            else -> downloadTrack(track)
+        }
+    }
+
+    fun blockArtist(artist: String) {
+        viewModelScope.launch {
+            repository.blockArtist(artist)
+            showToast("Blocked $artist")
+        }
+    }
+
+    fun removeDislikedTrack(trackId: String) {
+        viewModelScope.launch {
+            prefs.unblockSmartTrack(trackId)
+            showToast("Removed from Disliked")
+        }
+    }
+
+    fun unblockArtist(artistLower: String) {
+        viewModelScope.launch {
+            repository.unblockArtist(artistLower)
+            showToast("Artist unblocked")
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            repository.clearHistory()
+            lastHomeTasteFingerprint = ""
+            tasteChangesSinceHomeRefresh = 0
+            loadHomeFeed(forceRefresh = true, silent = true)
+            showToast("Listening history cleared")
+        }
+    }
+
+    // ---- Preferences ----
+
+    fun setTheme(preset: ShadeThemePreset) = viewModelScope.launch { prefs.setTheme(preset) }
+    fun setAccent(preset: AccentPreset) = viewModelScope.launch { prefs.setAccent(preset) }
+    fun setPrivateSession(enabled: Boolean) = viewModelScope.launch {
+        prefs.setPrivateSession(enabled)
+        showToast(if (enabled) "Private session active (history paused)" else "Private session off")
+    }
+    fun setSkipExplicit(enabled: Boolean) = viewModelScope.launch { prefs.setSkipExplicit(enabled) }
+    fun setPauseOnHeadphonesUnplugged(enabled: Boolean) = viewModelScope.launch { prefs.setPauseOnHeadphonesUnplugged(enabled) }
+    fun setAutoResumeOnBluetoothReconnect(enabled: Boolean) = viewModelScope.launch { prefs.setAutoResumeOnBluetoothReconnect(enabled) }
+    fun setHeadsetLongPressAction(action: String) = viewModelScope.launch { prefs.setHeadsetLongPressAction(action) }
+    fun setHideLockScreenDetails(enabled: Boolean) = viewModelScope.launch { prefs.setHideLockScreenDetails(enabled) }
+    fun setPauseOnOtherAppAudio(enabled: Boolean) = viewModelScope.launch { prefs.setPauseOnOtherAppAudio(enabled) }
+    fun setDuckOnNotifications(enabled: Boolean) = viewModelScope.launch { prefs.setDuckOnNotifications(enabled) }
+    fun setResumeOnWiredConnect(enabled: Boolean) = viewModelScope.launch { prefs.setResumeOnWiredConnect(enabled) }
+    fun setBtAutoResumeSameDeviceOnly(enabled: Boolean) = viewModelScope.launch { prefs.setBtAutoResumeSameDeviceOnly(enabled) }
+    fun setBtAutoResumeWindowMin(minutes: Int) = viewModelScope.launch { prefs.setBtAutoResumeWindowMin(minutes) }
+    fun setResumeAfterCalls(enabled: Boolean) = viewModelScope.launch { prefs.setResumeAfterCalls(enabled) }
+    fun setSaveSearchHistory(enabled: Boolean) = viewModelScope.launch { prefs.setSaveSearchHistory(enabled) }
+    fun setPlaySearchFromResults(enabled: Boolean) = viewModelScope.launch { prefs.setPlaySearchFromResults(enabled) }
+    fun setPlaybackSpeed(speed: Float) = viewModelScope.launch { prefs.setPlaybackSpeed(speed) }
+    fun setEqEnabled(enabled: Boolean) = viewModelScope.launch { prefs.setEqEnabled(enabled) }
+    fun setEqPreset(preset: EqPreset) = viewModelScope.launch { prefs.setEqPreset(preset) }
+    fun updateEqBand(index: Int, gainMb: Int) {
+        val updated = settings.value.eqBandGainsMb.toMutableList()
+        if (index in updated.indices) {
+            updated[index] = gainMb
+            viewModelScope.launch { prefs.setEqBandGains(updated) }
+        }
+    }
+    fun setBassBoost(strength: Int) = viewModelScope.launch { prefs.setBassBoost(strength) }
+    fun nudgeLyricsOffset(deltaMs: Int) = viewModelScope.launch {
+        prefs.setLyricsOffset(settings.value.lyricsOffsetMs + deltaMs)
+    }
+    fun resetLyricsOffset() = viewModelScope.launch { prefs.setLyricsOffset(0) }
+
+    fun setSkipSponsorSegments(enabled: Boolean) = viewModelScope.launch {
+        prefs.setSkipSponsorSegments(enabled)
+        audioEngine.setSkipSponsorSegments(enabled)
+    }
+
+    fun setHideShortSongsEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefs.setHideShortSongsEnabled(enabled)
+        val threshold = settings.value.minSongDurationMs
+        repository.updateShortSongRule(enabled, threshold)
+        audioEngine.setShortSongRule(enabled, threshold)
+        if (enabled) {
+            launch(Dispatchers.IO) { repository.cleanupCachedShortSongs(threshold) }
+        }
+    }
+
+    fun setMinSongDurationMs(durationMs: Long) = viewModelScope.launch {
+        val safe = durationMs.coerceIn(5_000L, 600_000L)
+        prefs.setMinSongDurationMs(safe)
+        val enabled = settings.value.hideShortSongsEnabled
+        repository.updateShortSongRule(enabled, safe)
+        audioEngine.setShortSongRule(enabled, safe)
+        if (enabled) {
+            launch(Dispatchers.IO) { repository.cleanupCachedShortSongs(safe) }
+        }
+    }
+
+    fun setAutoDownloadPlaylistEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setAutoDownloadPlaylistEnabled(enabled)
+            if (enabled) {
+                showToast("Smart Downloads enabled")
+                syncAutoDownloadedPlaylist()
+            } else {
+                autoDownloadSyncJob?.cancel()
+                showToast("Smart Downloads turned off")
+            }
+        }
+    }
+
+    fun setAutoDownloadPlaylistCount(count: Int) {
+        viewModelScope.launch {
+            val clamped = count.coerceIn(5, 100)
+            prefs.setAutoDownloadPlaylistCount(clamped)
+            if (settings.value.autoDownloadPlaylistEnabled) {
+                syncAutoDownloadedPlaylist()
+            }
+        }
+    }
+
+    fun setSmartDownloadWifiOnly(wifiOnly: Boolean) = viewModelScope.launch {
+        prefs.setSmartDownloadWifiOnly(wifiOnly)
+        if (settings.value.autoDownloadPlaylistEnabled) {
+            scheduleAutoDownloadedSync(immediate = true)
+        }
+    }
+
+    fun setSmartDownloadMaxStorageGb(maxGb: Float) = viewModelScope.launch {
+        prefs.setSmartDownloadMaxStorageGb(maxGb)
+        if (settings.value.autoDownloadPlaylistEnabled) {
+            scheduleAutoDownloadedSync(immediate = true)
+        }
+    }
+
+    fun setSmartDownloadQuality(quality: String) = viewModelScope.launch {
+        prefs.setSmartDownloadQuality(quality)
+    }
+
+    fun setSmartDownloadSchedule(schedule: String) = viewModelScope.launch {
+        prefs.setSmartDownloadSchedule(schedule)
+    }
+
+    fun togglePinSmartTrack(track: Track) {
+        viewModelScope.launch {
+            val nowPinned = prefs.togglePinnedSmartTrack(track.id)
+            if (nowPinned) repository.clearTrackCooldown(track.id)
+            showToast(if (nowPinned) "Pinned \"${track.title}\" to Smart Downloads" else "Unpinned \"${track.title}\"")
+            if (settings.value.autoDownloadPlaylistEnabled) {
+                syncAutoDownloadedPlaylist()
+            }
+        }
+    }
+
+    fun blockSmartTrack(track: Track) {
+        viewModelScope.launch {
+            prefs.blockSmartTrack(track.id, track.title, track.artist, track.artworkUrl)
+            repository.removeTrackFromNamedPlaylist(ShadeRepository.SMART_DOWNLOADS_PLAYLIST_NAME, track.id)
+            if (track.id in settings.value.autoDownloadedTrackIds) {
+                val manualIds = repository.getManualDownloadTrackIds()
+                if (track.id !in manualIds) {
+                    runCatching { repository.removeDownload(track.id) }
+                }
+            }
+            showToast("Excluded \"${track.title}\" from Smart Downloads")
+            if (settings.value.autoDownloadPlaylistEnabled) {
+                syncAutoDownloadedPlaylist()
+            }
+        }
+    }
+
+    fun resetSmartDownloadLearning() {
+        viewModelScope.launch {
+            repository.resetSmartDownloadLearning()
+            prefs.resetSmartDownloadLearning()
+            _smartDownloadReasons.value = emptyMap()
+            showToast("Smart Downloads learning reset")
+            if (settings.value.autoDownloadPlaylistEnabled) {
+                syncAutoDownloadedPlaylist()
+            }
+        }
+    }
+
+    private fun scheduleAutoDownloadedSync(immediate: Boolean = false) {
+        if (!settings.value.autoDownloadPlaylistEnabled) return
+        autoDownloadSyncJob?.cancel()
+        autoDownloadSyncJob = viewModelScope.launch {
+            if (!immediate) delay(2_500L)
+            syncAutoDownloadedPlaylist()
+        }
+    }
+
+    suspend fun syncAutoDownloadedPlaylist() = withContext(Dispatchers.IO) {
+        val currentSettings = prefs.settings.first()
+        if (!currentSettings.autoDownloadPlaylistEnabled) return@withContext
+
+        val blockedArtistsSet = blockedArtists.value.map { it.artistNameLower }.toSet()
+        val alreadyDownloadedIds = repository.getDownloadedTracksSnapshot().map { it.id }.toSet()
+        val manualDownloadIds = repository.getManualDownloadTrackIds()
+
+        val homeStateSnap = _homeState.value
+        val discoveryPool = homeStateSnap.shelves.flatMap { it.tracks } +
+            homeStateSnap.suggestedPlaylists.flatMap { it.tracks }
+        val coldStartPool = homeStateSnap.daylistTracks + discoveryPool
+
+        val plan = repository.computeSmartDownloadPlan(
+            existingSmartIds = currentSettings.autoDownloadedTrackIds,
+            manualDownloadIds = manualDownloadIds,
+            alreadyDownloadedIds = alreadyDownloadedIds,
+            pinnedIds = currentSettings.pinnedSmartTrackIds,
+            blockedTrackIds = currentSettings.blockedSmartTrackIds,
+            blockedArtists = blockedArtistsSet,
+            skipExplicit = currentSettings.skipExplicit,
+            favoriteArtists = currentSettings.favoriteArtists,
+            discoveryCandidates = discoveryPool,
+            coldStartCandidates = coldStartPool,
+            limit = currentSettings.autoDownloadPlaylistCount
+        )
+
+        repository.migrateLegacySmartDownloadsPlaylistIfNeeded()
+
+        if (plan.targetTracks.isNotEmpty()) {
+            repository.upsertNamedPlaylist(
+                name = ShadeRepository.SMART_DOWNLOADS_PLAYLIST_NAME,
+                description = "Auto-updated offline playlist from your listening & favorites",
+                tracks = plan.targetTracks
+            )
+        }
+
+        // Remove songs that decayed or dropped out (never touch manual Downloads)
+        plan.toRemoveIds.forEach { staleId ->
+            repository.removeTrackFromNamedPlaylist(ShadeRepository.SMART_DOWNLOADS_PLAYLIST_NAME, staleId)
+            if (staleId !in manualDownloadIds) {
+                runCatching { repository.removeDownload(staleId) }
+            }
+        }
+
+        repository.updateSmartDownloadLearning(
+            removedIds = plan.toRemoveIds,
+            reasons = plan.reasons
+        )
+        _smartDownloadReasons.value = plan.reasons
+
+        val targetIds = plan.targetTracks.map { it.id }.toSet()
+        prefs.setAutoDownloadedTrackIds(targetIds)
+        prefs.setLastSmartDownloadSyncDayKey(TasteRecommendationEngine.todayDayKey())
+
+        // Enforce device/network/battery/storage/cap rules before downloading new tracks
+        if (plan.toDownload.isNotEmpty()) {
+            val currentSmartBytes = repository.getSmartDownloadsTotalBytes(currentSettings.autoDownloadedTrackIds)
+            val eligibility = SmartDownloadDeviceGuard.checkEligibility(
+                context = getApplication(),
+                wifiOnly = currentSettings.smartDownloadWifiOnly,
+                maxStorageGb = currentSettings.smartDownloadMaxStorageGb,
+                currentSmartBytes = currentSmartBytes,
+                requireChargingForSchedule = currentSettings.smartDownloadSchedule == "charging_wifi"
+            )
+            if (eligibility == SmartDownloadBlockReason.OK) {
+                val preferLowBitrate = currentSettings.smartDownloadQuality != "high"
+                repository.downloadTracks(plan.toDownload, preferLowBitrate = preferLowBitrate)
+            }
+        }
+    }
+
+    private suspend fun buildDailySuggestedPlaylists(
+        taste: UserTasteProfile,
+        currentSettings: UserSettings,
+        seed: Int
+    ): List<SuggestedPlaylist> = coroutineScope {
+        val history = repository.getPlayHistorySnapshot()
+        val liked = repository.getLikedTracksSnapshot()
+        val hasOneDay = TasteRecommendationEngine.hasOneDayElapsedSinceFirstPlay(
+            firstPlayMs = currentSettings.firstPlayTimestampMs,
+            history = history,
+            liked = liked
+        )
+        val hasSelectedArtists = currentSettings.favoriteArtists.isNotEmpty()
+        if (!hasOneDay && !hasSelectedArtists) {
+            return@coroutineScope emptyList()
+        }
+
+        val todayKey = TasteRecommendationEngine.todayDayKey()
+        val daySeed = TasteRecommendationEngine.dailySeed() + seed
+
+        val artistSpecs = TasteRecommendationEngine.buildArtistPlaylistSpecs(
+            favoriteArtists = currentSettings.favoriteArtists,
+            topArtists = taste.topArtists,
+            daySeed = daySeed
+        )
+        val dailySpecs = if (hasOneDay) {
+            TasteRecommendationEngine.buildDailyPlaylistSpecs(
+                history = history,
+                liked = liked,
+                taste = taste,
+                daySeed = daySeed
+            )
+        } else {
+            emptyList()
+        }
+        val specs = (artistSpecs + dailySpecs).distinctBy { it.id }
+
+        val resolved = specs.map { spec ->
+            async {
+                val similar = if (spec.useSimilarFromTopSeed && spec.seedTracks.isNotEmpty()) {
+                    runCatching { repository.fetchSimilarTracks(spec.seedTracks.first(), 10) }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val queried = repository.fetchInterleavedTracks(
+                    queries = spec.queries,
+                    perQueryLimit = 7,
+                    totalLimit = 14
+                )
+                val merged = (filterAllowed(spec.seedTracks) + filterAllowed(similar) + filterAllowed(queried))
+                    .distinctBy { it.id }
+                    .take(16)
+                if (merged.isNotEmpty()) {
+                    SuggestedPlaylist(
+                        id = spec.id,
+                        title = spec.title,
+                        subtitle = spec.subtitle,
+                        categoryTag = spec.categoryTag,
+                        tracks = merged
+                    )
+                } else {
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
+
+        if (resolved.isNotEmpty() && currentSettings.lastSuggestedDayKey != todayKey) {
+            prefs.setLastSuggestedDayKey(todayKey)
+            val savedPlaylists = repository.getPlaylistsSnapshot()
+            resolved.forEach { suggested ->
+                if (savedPlaylists.any { it.name.equals(suggested.title, ignoreCase = true) }) {
+                    repository.upsertNamedPlaylist(
+                        name = suggested.title,
+                        description = suggested.subtitle,
+                        tracks = suggested.tracks
+                    )
+                }
+            }
+        }
+        resolved
+    }
+
+    // ---- In-App Updates (Supabase) ----
+
+    fun checkForAppUpdate() {
+        viewModelScope.launch {
+            val remote = updateManager.checkForUpdate()
+            if (remote == null) {
+                _updateState.value = AppUpdateUiState()
+                return@launch
+            }
+            val existingApk = updateManager.getExistingDownloadedApk(remote.versionCode)
+            _updateState.update {
+                it.copy(
+                    availableUpdate = remote,
+                    downloadedApkPath = existingApk?.absolutePath,
+                    errorMessage = null
+                )
+            }
+            maybePostFirstTimeUpdateNotification(remote)
+        }
+    }
+
+    private suspend fun maybePostFirstTimeUpdateNotification(update: com.example.update.AppUpdateInfo) {
+        val persistedSettings = prefs.settings.first()
+        if (update.versionCode > persistedSettings.lastNotifiedUpdateVersionCode) {
+            updateManager.postFirstTimeUpdateNotification(update)
+            prefs.setLastNotifiedUpdateVersionCode(update.versionCode)
+        }
+    }
+
+    fun onNotificationPermissionGranted() {
+        val update = _updateState.value.availableUpdate ?: return
+        viewModelScope.launch {
+            maybePostFirstTimeUpdateNotification(update)
+        }
+    }
+
+    fun startUpdateDownloadAndInstall() {
+        val state = _updateState.value
+        val update = state.availableUpdate ?: return
+        if (state.isDownloading) return
+
+        // If already downloaded, launch Android's package installer directly
+        val existingFile = state.downloadedApkPath?.let { File(it) }?.takeIf { it.exists() }
+            ?: updateManager.getExistingDownloadedApk(update.versionCode)
+        if (existingFile != null) {
+            launchInstallerForFile(existingFile)
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _updateState.update {
+                it.copy(
+                    isDownloading = true,
+                    downloadProgress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = -1L,
+                    needsInstallPermission = false,
+                    errorMessage = null
+                )
+            }
+
+            val result = updateManager.downloadApk(update) { downloaded, total, progress ->
+                _updateState.update {
+                    it.copy(
+                        downloadedBytes = downloaded,
+                        totalBytes = total,
+                        downloadProgress = progress
+                    )
+                }
+            }
+
+            result.onSuccess { apkFile ->
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        downloadProgress = 1f,
+                        downloadedApkPath = apkFile.absolutePath,
+                        errorMessage = null
+                    )
+                }
+                launchInstallerForFile(apkFile)
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        errorMessage = err.localizedMessage ?: "Update download failed. Tap to retry."
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryInstallIfPermissionGranted() {
+        val state = _updateState.value
+        if (!state.needsInstallPermission) return
+        val apkFile = state.downloadedApkPath?.let { File(it) }?.takeIf { it.exists() } ?: return
+        if (updateManager.canRequestPackageInstalls()) {
+            launchInstallerForFile(apkFile)
+        }
+    }
+
+    private fun launchInstallerForFile(apkFile: File) {
+        when (updateManager.launchInstall(apkFile)) {
+            InstallLaunchResult.LAUNCHED -> {
+                _updateState.update { it.copy(needsInstallPermission = false, errorMessage = null) }
+            }
+            InstallLaunchResult.NEEDS_PERMISSION -> {
+                _updateState.update {
+                    it.copy(
+                        needsInstallPermission = true,
+                        errorMessage = null
+                    )
+                }
+                showToast("Enable \"Allow from this source\" for JellyBeat to finish installing.")
+            }
+            InstallLaunchResult.FAILED -> {
+                _updateState.update {
+                    it.copy(
+                        needsInstallPermission = false,
+                        errorMessage = "Could not open installer. Tap to try again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun showToast(message: String) {
+        _toastMessage.value = message
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        homeFeedJob?.cancel()
+        updateDownloadJob?.cancel()
+        audioEngine.setOnTrackStartedListener(null)
+        audioEngine.setOnTrackUnplayableListener(null)
+        audioEngine.setOnQueueLowListener(null)
+    }
+}

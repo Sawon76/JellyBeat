@@ -1,0 +1,153 @@
+uniform float2 resolution;
+uniform float4 trackBounds;       // (left, top, right, bottom) of full slider track in px
+uniform float trackCornerRadius;
+uniform float2 activeRange;       // (minCoord, maxCoord) along X (horizontal) or Y (vertical)
+uniform float isVertical;         // 0.0 = horizontal, 1.0 = vertical
+uniform float4 activeColor;       // Active accent RGBA
+uniform float4 inactiveColor;     // Inactive track RGBA
+uniform float2 lensCenter;
+uniform float2 lensHalfSize;
+uniform float lensCornerRadius;
+uniform float glassAmount;        // 0.0 = resting white toggle pill, 1.0 = 3D refractive glass droplet
+uniform float thumbAlpha;         // 1.0 when enabled, ~0.55 when disabled
+uniform float borderWidth;        // ~1dp in px
+
+float sdRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float2 sdNormal(float2 p, float2 b, float r) {
+    float eps = 0.8;
+    float dx = sdRoundedBox(p + float2(eps, 0.0), b, r) - sdRoundedBox(p - float2(eps, 0.0), b, r);
+    float dy = sdRoundedBox(p + float2(0.0, eps), b, r) - sdRoundedBox(p - float2(0.0, eps), b, r);
+    return normalize(float2(dx, dy) + float2(1e-5, 1e-5));
+}
+
+half4 premul(half3 rgb, half a) {
+    half ca = clamp(a, half(0.0), half(1.0));
+    return half4(clamp(rgb, half3(0.0), half3(1.0)) * ca, ca);
+}
+
+half4 over(half4 src, half4 dst) {
+    return src + dst * (half(1.0) - src.a);
+}
+
+// Evaluates the two-tone slider track at arbitrary point pt; returns (r, g, b, straightAlpha)
+float4 sampleTrackAt(float2 pt, out float outActiveProximity) {
+    float2 trackCenter = 0.5 * (trackBounds.xy + trackBounds.zw);
+    float2 trackHalf = 0.5 * (trackBounds.zw - trackBounds.xy);
+    float trackR = min(trackCornerRadius, min(trackHalf.x, trackHalf.y));
+
+    float dTrack = sdRoundedBox(pt - trackCenter, trackHalf, trackR);
+    float trackMask = 1.0 - smoothstep(-0.75, 0.75, dTrack);
+
+    float activeSpan = activeRange.y - activeRange.x;
+    float activeMix = 0.0;
+    outActiveProximity = 0.0;
+
+    if (activeSpan > 0.75) {
+        float4 actRect = (isVertical >= 0.5)
+            ? float4(trackBounds.x, activeRange.x, trackBounds.z, activeRange.y)
+            : float4(activeRange.x, trackBounds.y, activeRange.y, trackBounds.w);
+        float2 actCenter = 0.5 * (actRect.xy + actRect.zw);
+        float2 actHalf = max(0.5 * (actRect.zw - actRect.xy), float2(0.5, 0.5));
+        float actR = min(trackCornerRadius, min(actHalf.x, actHalf.y));
+        float dAct = sdRoundedBox(pt - actCenter, actHalf, actR);
+        activeMix = 1.0 - smoothstep(-0.85, 0.85, dAct);
+        outActiveProximity = 1.0 - smoothstep(-borderWidth * 2.0, borderWidth * 6.0, dAct);
+    }
+
+    float3 rgb = mix(inactiveColor.rgb, activeColor.rgb, activeMix);
+    float a = mix(inactiveColor.a, activeColor.a, activeMix) * trackMask;
+    return float4(rgb, a);
+}
+
+half4 main(float2 coord) {
+    // 1. Base two-tone slider track
+    float underActiveProx = 0.0;
+    float4 trk = sampleTrackAt(coord, underActiveProx);
+    half4 baseTrack = premul(half3(trk.rgb), half(trk.a));
+
+    // 2. Toggle-style pill thumb / 3D Liquid Glass droplet SDF
+    float2 p = coord - lensCenter;
+    float lensR = min(lensCornerRadius, min(lensHalfSize.x, lensHalfSize.y));
+    float d = sdRoundedBox(p, lensHalfSize, lensR);
+
+    float aa = 0.85;
+    float dShadow = sdRoundedBox(p - float2(0.0, borderWidth * 2.2), lensHalfSize, lensR);
+    float shadowMask = (1.0 - smoothstep(-borderWidth * 2.0, borderWidth * 5.5, dShadow))
+        * (0.24 + 0.12 * glassAmount) * thumbAlpha;
+    half4 shadowLayer = premul(half3(0.0), half(shadowMask));
+    half4 bgWithTrack = over(baseTrack, shadowLayer);
+
+    if (d > borderWidth + aa) {
+        return bgWithTrack;
+    }
+
+    float lensMask = 1.0 - smoothstep(-aa, aa, d);
+    float strictInside = 1.0 - smoothstep(-1.0, 0.0, d);
+
+    // 3. Resting solid white toggle-style stadium button
+    float topHighlight = smoothstep(lensHalfSize.y * 0.4, -lensHalfSize.y * 0.9, p.y);
+    half3 whiteRgb = mix(half3(0.93, 0.94, 0.95), half3(1.0, 1.0, 1.0), half(topHighlight));
+    half4 whiteThumb = premul(whiteRgb, half(lensMask * thumbAlpha));
+
+    if (glassAmount <= 0.002) {
+        return over(whiteThumb, bgWithTrack);
+    }
+
+    // 4. Inflated 3D Refractive Liquid Glass Droplet (while pressed / sliding)
+    float2 n = sdNormal(p, lensHalfSize, lensR);
+    float rimDepth = max(min(lensHalfSize.x, lensHalfSize.y) * 0.54, 3.8);
+    float rimMask = smoothstep(-rimDepth, 0.0, d) * strictInside;
+    float rimCurve = rimMask * rimMask * (3.0 - 2.0 * rimMask);
+
+    // Convex dome refraction of the underlying two-tone slider track
+    float domeDemag = 1.32;
+    float bevelPush = rimCurve * (min(lensHalfSize.x, lensHalfSize.y) * 0.34);
+    float2 rayPt = lensCenter + p * domeDemag + n * bevelPush;
+
+    float dummyProx = 0.0;
+    float4 refrTrk = sampleTrackAt(rayPt, dummyProx);
+    float innerTrackMask = clamp(refrTrk.a * 1.15, 0.0, 1.0);
+
+    // Smoked-charcoal glass dome interior + side bevel sheen
+    float wallBevel = smoothstep(-min(lensHalfSize.x, lensHalfSize.y) * 0.48, -borderWidth * 1.1, d);
+    half3 darkGlassRgb = mix(half3(0.11, 0.12, 0.13), half3(0.21, 0.22, 0.24), half(wallBevel * 0.85));
+    float sideSheen = abs(n.x) * smoothstep(0.35, 0.92, rimMask) * (1.0 - smoothstep(0.88, 1.0, rimMask));
+    darkGlassRgb += half3(0.08 * sideSheen);
+
+    // Enriched refracted track visible inside the glass dome
+    half3 innerTrackRgb = clamp(half3(refrTrk.rgb) * half(1.12) + half3(0.05), half3(0.0), half3(1.0));
+    half3 glassInteriorRgb = mix(darkGlassRgb, innerTrackRgb, half(innerTrackMask));
+    half glassInteriorAlpha = half(mix(0.85, 0.96, innerTrackMask));
+
+    // Rim light-piping where active accent track meets the glass bevel + crisp top/bottom specular rail
+    float rimGlowBand = smoothstep(-borderWidth * 3.2, -borderWidth * 0.25, d) * strictInside;
+    float topBotRail = smoothstep(0.45, 0.95, abs(n.y)) * rimGlowBand;
+    float activeLitRim = underActiveProx * rimGlowBand;
+
+    half3 neutralSpecRgb = half3(0.80, 0.82, 0.85);
+    half3 accentSpecRgb = clamp(half3(activeColor.rgb) * half(1.28) + half3(0.18), half3(0.0), half3(1.0));
+    half3 rimSpecColor = mix(neutralSpecRgb, accentSpecRgb, half(clamp(underActiveProx * 0.90, 0.0, 1.0)));
+
+    float specStrength = clamp(topBotRail * 0.62 + activeLitRim * 0.72, 0.0, 0.95);
+    glassInteriorRgb = mix(glassInteriorRgb, rimSpecColor, half(specStrength));
+    glassInteriorAlpha = max(glassInteriorAlpha, half(specStrength));
+
+    // Crisp 1dp dark outer glass outline
+    float darkOutlineBand = 1.0 - smoothstep(0.0, max(borderWidth * 1.05, 0.8), abs(d));
+    half3 outlineRgb = mix(half3(0.03, 0.03, 0.04), accentSpecRgb * half(0.50), half(underActiveProx * 0.50));
+
+    half4 glassLens = premul(glassInteriorRgb, glassInteriorAlpha * half(lensMask * thumbAlpha));
+    half4 compositedGlass = over(glassLens, bgWithTrack);
+
+    float whiteFade = clamp(1.0 - glassAmount * 1.35, 0.0, 1.0);
+    half4 restingComp = over(whiteThumb, bgWithTrack);
+    half4 blended = mix(compositedGlass, restingComp, half(whiteFade * whiteFade));
+
+    half outlineAlpha = half(darkOutlineBand * 0.82 * glassAmount * thumbAlpha);
+    half4 outlineLayer = premul(outlineRgb, outlineAlpha);
+    return over(outlineLayer, blended);
+}

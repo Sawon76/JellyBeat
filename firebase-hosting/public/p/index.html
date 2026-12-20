@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>JellyBeat Shared Playlist</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f1210;
+      --card: #181d1a;
+      --border: rgba(255,255,255,0.12);
+      --text: #f3f7f4;
+      --muted: #9eb0a5;
+      --accent: #38d46a;
+      --accent-text: #062111;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f4f7f5;
+        --card: #ffffff;
+        --border: rgba(0,0,0,0.10);
+        --text: #101613;
+        --muted: #526359;
+        --accent: #0f8a4c;
+        --accent-text: #ffffff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 24px;
+    }
+    .brand {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+      line-height: 1.25;
+      word-break: break-word;
+    }
+    .meta {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .tracks {
+      list-style: none;
+      margin: 0 0 20px;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .track {
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(127,127,127,0.06);
+    }
+    .track-title {
+      font-weight: 600;
+      font-size: 14px;
+      word-break: break-word;
+    }
+    .track-artist {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+      word-break: break-word;
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    a.btn {
+      display: block;
+      text-align: center;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 15px;
+      padding: 13px 16px;
+      border-radius: 14px;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-text);
+    }
+    .btn-secondary {
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .note {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">JellyBeat</div>
+    <h1 id="pl-title">Opening playlist...</h1>
+    <p class="meta" id="pl-meta">Decoded locally in your browser. Nothing is sent to any server.</p>
+    <ul class="tracks" id="track-list"></ul>
+    <div class="actions">
+      <a class="btn btn-primary" id="open-app-btn" href="#">Open in JellyBeat</a>
+      <a class="btn btn-secondary" id="get-app-btn" href="#">Get JellyBeat</a>
+    </div>
+    <p class="note">Playlist metadata stays in the link fragment (#) and is never uploaded.</p>
+  </main>
+
+  <script>
+    (function () {
+      const APP_PACKAGE = "com.jelly.beat";
+      const LINK_DOMAIN = "jellybeat-38cf5.web.app";
+      const DOWNLOAD_URL = "https://github.com/Sawon76/JellyBeat/releases/latest";
+      const MAX_PREVIEW_TRACKS = 10;
+      const MAX_ENCODED_CHARS = 8000;
+      const MAX_DECOMPRESSED_BYTES = 1024 * 1024;
+
+      const titleEl = document.getElementById("pl-title");
+      const metaEl = document.getElementById("pl-meta");
+      const listEl = document.getElementById("track-list");
+      const openBtn = document.getElementById("open-app-btn");
+      const getBtn = document.getElementById("get-app-btn");
+
+      getBtn.href = DOWNLOAD_URL;
+
+      function showError(msg) {
+        titleEl.textContent = "Couldn't preview playlist";
+        metaEl.textContent = msg;
+        openBtn.style.display = "none";
+      }
+
+      function crc32Hex(str) {
+        const bytes = new TextEncoder().encode(str);
+        let crc = 0xffffffff;
+        for (let i = 0; i < bytes.length; i++) {
+          crc ^= bytes[i];
+          for (let j = 0; j < 8; j++) {
+            crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+          }
+        }
+        return ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, "0");
+      }
+
+      function b64UrlToBytes(b64url) {
+        let s = b64url.replace(/-/g, "+").replace(/_/g, "/");
+        while (s.length % 4 !== 0) s += "=";
+        const bin = atob(s);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      async function gunzip(bytes) {
+        if (typeof DecompressionStream === "undefined") {
+          throw new Error("Your browser cannot decode compressed links directly. Tap 'Open in JellyBeat' or copy this link into JellyBeat > Import.");
+        }
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        const reader = stream.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_DECOMPRESSED_BYTES) {
+            throw new Error("Playlist link is too large to preview safely.");
+          }
+          chunks.push(value);
+        }
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const c of chunks) {
+          merged.set(c, offset);
+          offset += c.byteLength;
+        }
+        return new TextDecoder("utf-8").decode(merged);
+      }
+
+      async function init() {
+        const frag = (location.hash || "").replace(/^#/, "").trim();
+        if (!frag) {
+          showError("This link is missing its playlist data.");
+          return;
+        }
+        if (frag.length > MAX_ENCODED_CHARS) {
+          showError("This playlist link is too large for browser preview.");
+          return;
+        }
+        const m = /^([A-Fa-f0-9]{8}):([A-Za-z0-9\-_]+)$/.exec(frag);
+        if (!m) {
+          showError("This playlist link looks invalid or incomplete.");
+          return;
+        }
+
+        const expectedCrc = m[1].toLowerCase();
+        const b64 = m[2];
+        const fallbackUrl = encodeURIComponent(DOWNLOAD_URL);
+        openBtn.href =
+          "intent://" + LINK_DOMAIN + "/p#" + frag +
+          "#Intent;scheme=https;package=" + APP_PACKAGE +
+          ";S.browser_fallback_url=" + fallbackUrl + ";end";
+
+        if (crc32Hex(b64) !== expectedCrc) {
+          showError("Checksum mismatch — this link appears corrupted or cut off.");
+          return;
+        }
+
+        try {
+          const rawJson = await gunzip(b64UrlToBytes(b64));
+          const obj = JSON.parse(rawJson);
+          if (obj.f !== "jellybeat-playlist") {
+            showError("Unsupported playlist format.");
+            return;
+          }
+          if (typeof obj.v === "number" && obj.v > 1) {
+            showError("Please update JellyBeat to open this playlist.");
+            return;
+          }
+          const name = String(obj.n || "Shared Playlist");
+          const tracks = Array.isArray(obj.tr) ? obj.tr : [];
+          titleEl.textContent = name;
+          metaEl.textContent = tracks.length + " song" + (tracks.length === 1 ? "" : "s") + " · Tap Open in JellyBeat to preview & import";
+
+          const slice = tracks.slice(0, MAX_PREVIEW_TRACKS);
+          for (const tr of slice) {
+            const li = document.createElement("li");
+            li.className = "track";
+            const t = document.createElement("div");
+            t.className = "track-title";
+            t.textContent = String(tr.t || "Untitled");
+            const a = document.createElement("div");
+            a.className = "track-artist";
+            a.textContent = String(tr.a || "Unknown artist");
+            li.appendChild(t);
+            li.appendChild(a);
+            listEl.appendChild(li);
+          }
+          if (tracks.length > MAX_PREVIEW_TRACKS) {
+            const more = document.createElement("li");
+            more.className = "track";
+            more.textContent = "+ " + (tracks.length - MAX_PREVIEW_TRACKS) + " more song(s)";
+            listEl.appendChild(more);
+          }
+        } catch (err) {
+          metaEl.textContent = (err && err.message) ? err.message : "Could not decode playlist preview.";
+          titleEl.textContent = "JellyBeat Playlist";
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

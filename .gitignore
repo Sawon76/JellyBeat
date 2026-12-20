@@ -27,10 +27,8 @@ app/debug/
 **/release/
 
 # ============================================================================
-# Excluded Source & IDE Folders (Release-only / Public Repo)
+# IDE & Local Machine Configs
 # ============================================================================
-app/
-settings.gradle.kts
 .idea/
 .vscode/
 *.iml
@@ -50,10 +48,13 @@ debug.keystore
 *.p12
 *.pem
 *.key
+firebase-debug.log
+firebase-hosting/.firebase/
 
 # ============================================================================
-# Local Mockups, Scratch Docs & Reference Dumps
+# Local Mockups, Scratch Docs & Unused Folders
 # ============================================================================
+hosting/
 public/assets/aistudio/
 jellybeat_calm_home_afacad_flux_instrument_sans.html
 LIQUID_GLASS_DOCK_README.md
