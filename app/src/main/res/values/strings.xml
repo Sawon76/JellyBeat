@@ -20,7 +20,7 @@
     <string name="cd_album_art">Album cover artwork</string>
     <string name="cd_more_options">More track options</string>
     <string name="cd_add_local_files">Import local audio files</string>
-    <string name="cd_sleep_timer">Sleep timer</string>
+    <string name="cd_sleep_timer">Smart Sleep</string>
     <string name="cd_stats">Listening statistics</string>
     <string name="cd_speed">Playback speed</string>
     <string name="cd_volume">Playback volume</string>

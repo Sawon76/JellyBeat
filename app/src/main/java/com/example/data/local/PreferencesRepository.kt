@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.audio.ShortSongFilter
+import com.example.audio.SmartSleepRules
 import com.example.model.EqPreset
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.ShadeThemePreset
@@ -81,7 +82,8 @@ data class UserSettings(
     val saveSearchHistory: Boolean = true,
     val playSearchFromResults: Boolean = true,
     val hideShortSongsEnabled: Boolean = true,
-    val minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS
+    val minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS,
+    val smartSleepLastMinutes: Int = SmartSleepRules.DEFAULT_MINUTES
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -135,6 +137,7 @@ class PreferencesRepository(private val context: Context) {
         val PLAY_SEARCH_FROM_RESULTS = booleanPreferencesKey("play_search_from_results")
         val HIDE_SHORT_SONGS_ENABLED = booleanPreferencesKey("hide_short_songs_enabled")
         val MIN_SONG_DURATION_MS = longPreferencesKey("min_song_duration_ms")
+        val SMART_SLEEP_LAST_MINUTES = intPreferencesKey("smart_sleep_last_minutes")
     }
 
     val settings: Flow<UserSettings> = context.shadeDataStore.data.map { prefs ->
@@ -202,7 +205,10 @@ class PreferencesRepository(private val context: Context) {
             saveSearchHistory = prefs[Keys.SAVE_SEARCH_HISTORY] ?: true,
             playSearchFromResults = prefs[Keys.PLAY_SEARCH_FROM_RESULTS] ?: true,
             hideShortSongsEnabled = prefs[Keys.HIDE_SHORT_SONGS_ENABLED] ?: true,
-            minSongDurationMs = (prefs[Keys.MIN_SONG_DURATION_MS] ?: ShortSongFilter.MIN_SONG_DURATION_MS).coerceAtLeast(1_000L)
+            minSongDurationMs = (prefs[Keys.MIN_SONG_DURATION_MS] ?: ShortSongFilter.MIN_SONG_DURATION_MS).coerceAtLeast(1_000L),
+            smartSleepLastMinutes = SmartSleepRules.snapMinutes(
+                (prefs[Keys.SMART_SLEEP_LAST_MINUTES] ?: SmartSleepRules.DEFAULT_MINUTES).toFloat()
+            )
         )
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -272,6 +278,11 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMinSongDurationMs(durationMs: Long) {
         context.shadeDataStore.edit { it[Keys.MIN_SONG_DURATION_MS] = durationMs.coerceIn(5_000L, 600_000L) }
+    }
+
+    suspend fun setSmartSleepLastMinutes(minutes: Int) {
+        val snapped = SmartSleepRules.snapMinutes(minutes.toFloat())
+        context.shadeDataStore.edit { it[Keys.SMART_SLEEP_LAST_MINUTES] = snapped }
     }
 
     suspend fun setResumeAfterCalls(enabled: Boolean) {

@@ -111,6 +111,7 @@ import coil.size.Precision
 import com.example.R
 import com.example.audio.PlaybackUiState
 import com.example.audio.QueueState
+import com.example.audio.SmartSleepRules
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.UserSettings
 import com.example.lyrics.LyricsRomanizer
@@ -122,6 +123,7 @@ import com.example.ui.LyricsUiState
 import com.example.ui.components.PlayingBarsIndicator
 import com.example.ui.components.RotatingScallopedPlayButton
 import com.example.ui.components.ShadeArtwork
+import com.example.ui.components.SmartSleepSheet
 import com.example.ui.components.formatTimeMs
 import com.example.ui.theme.LocalShadeTokens
 import kotlinx.coroutines.flow.StateFlow
@@ -1297,27 +1299,26 @@ private fun NowPlayingUtilityStrip(
         )
 
         Box {
-            val sleepLabel = if (playback.sleepTimerRemainingSec > 0) {
-                val m = playback.sleepTimerRemainingSec / 60
-                val s = playback.sleepTimerRemainingSec % 60
-                String.format("%02d:%02d", m, s)
-            } else "Sleep"
+            val sleepLabel = when {
+                playback.smartSleepFinishingLastSong -> "Finishing..."
+                playback.smartSleepActive && playback.sleepTimerRemainingSec > 0 ->
+                    SmartSleepRules.formatRemaining(playback.sleepTimerRemainingSec)
+                else -> "Smart Sleep"
+            }
             UtilityGlassPill(
                 icon = Icons.Rounded.Bedtime,
                 label = sleepLabel,
-                active = playback.sleepTimerRemainingSec > 0,
+                active = playback.smartSleepActive,
                 onClick = { showSleepMenu = true }
             )
-            DropdownMenu(expanded = showSleepMenu, onDismissRequest = { showSleepMenu = false }) {
-                listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "60 min").forEach { (min, txt) ->
-                    DropdownMenuItem(
-                        text = { Text(txt) },
-                        onClick = {
-                            onSetSleepTimer(min)
-                            showSleepMenu = false
-                        }
-                    )
-                }
+            if (showSleepMenu) {
+                SmartSleepSheet(
+                    playback = playback,
+                    defaultMinutes = settings.smartSleepLastMinutes,
+                    onStartOrUpdate = { min -> onSetSleepTimer(min) },
+                    onTurnOff = { onSetSleepTimer(0) },
+                    onDismiss = { showSleepMenu = false }
+                )
             }
         }
 

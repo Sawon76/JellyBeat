@@ -1657,8 +1657,17 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleShuffle() = audioEngine.toggleShuffle()
     fun cycleRepeatMode() = audioEngine.cycleRepeatMode()
     fun setSleepTimer(minutes: Int) {
+        val wasActive = playback.value.smartSleepActive
         audioEngine.setSleepTimerMinutes(minutes)
-        showToast(if (minutes > 0) "Sleep timer set for $minutes min" else "Sleep timer turned off")
+        if (minutes > 0) {
+            if (minutes >= com.example.audio.SmartSleepRules.MIN_MINUTES) {
+                viewModelScope.launch { prefs.setSmartSleepLastMinutes(minutes) }
+            }
+            val label = if (minutes == 1) "1 min" else "$minutes min"
+            showToast(if (wasActive) "Smart Sleep updated to $label" else "Smart Sleep set for $label")
+        } else {
+            showToast("Smart Sleep turned off")
+        }
     }
     fun dismissPlaybackStatus() = audioEngine.dismissStatusMessage()
     fun dismissPlaybackError() = audioEngine.dismissError()

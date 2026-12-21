@@ -87,6 +87,8 @@ data class PlaybackUiState(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val playbackSpeed: Float = 1.0f,
     val sleepTimerRemainingSec: Int = 0,
+    val smartSleepActive: Boolean = false,
+    val smartSleepFinishingLastSong: Boolean = false,
     val activeSourceLabel: String = "",
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -769,6 +771,77 @@ class ShadeAudioEngine private constructor(
     private var lastEqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
     private var lastBassStrength: Int = 0
     private var sleepTimerJob: Job? = null
+    @Volatile
+    private var smartSleepEndElapsedMs: Long = 0L
+    @Volatile
+    private var smartSleepFinishingLastSong: Boolean = false
+    private var smartSleepWakeLock: android.os.PowerManager.WakeLock? = null
+
+    private fun acquireSmartSleepWakeLock(durationMs: Long) {
+        releaseSmartSleepWakeLock()
+        runCatching {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val wl = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "JellyBeat:SmartSleep")
+            wl?.setReferenceCounted(false)
+            wl?.acquire((durationMs + 20L * 60_000L).coerceAtMost(4L * 60L * 60_000L))
+            smartSleepWakeLock = wl
+        }
+    }
+
+    private fun releaseSmartSleepWakeLock() {
+        runCatching {
+            smartSleepWakeLock?.let { if (it.isHeld) it.release() }
+        }
+        smartSleepWakeLock = null
+    }
+
+    private fun smartSleepRemainingMs(): Long {
+        val end = smartSleepEndElapsedMs
+        if (end <= 0L) return Long.MAX_VALUE
+        return (end - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+    }
+
+    private fun enterSmartSleepLastSong() {
+        if (smartSleepFinishingLastSong) return
+        smartSleepFinishingLastSong = true
+        preloadJob?.cancel()
+        crossfadeJob?.cancel()
+        outgoingFadeOutJob?.cancel()
+        isCrossfading = false
+        clearStandbyPreloadIfIdle()
+        playerA.pauseAtEndOfMediaItems = true
+        playerB.pauseAtEndOfMediaItems = true
+        // Ensure full volume for the final song (do not fade out or cut its ending)
+        activePlayer.volume = _state.value.volume.coerceIn(0f, 1f)
+        focusStateMachine.onEvent(AudioFocusEvent.SleepTimerFired(System.currentTimeMillis()), focusPolicy)
+        _state.update {
+            it.copy(
+                sleepTimerRemainingSec = 0,
+                smartSleepActive = true,
+                smartSleepFinishingLastSong = true
+            )
+        }
+    }
+
+    private fun clearSmartSleep(restoreNormalPlayback: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        smartSleepEndElapsedMs = 0L
+        smartSleepFinishingLastSong = false
+        playerA.pauseAtEndOfMediaItems = false
+        playerB.pauseAtEndOfMediaItems = false
+        releaseSmartSleepWakeLock()
+        _state.update {
+            it.copy(
+                sleepTimerRemainingSec = 0,
+                smartSleepActive = false,
+                smartSleepFinishingLastSong = false
+            )
+        }
+        if (restoreNormalPlayback && activePlayer.playbackState == Player.STATE_READY) {
+            scheduleNextTrackPreload()
+        }
+    }
     private var positionJob: Job? = null
     private var resolveJob: Job? = null
     private var preloadJob: Job? = null
@@ -1298,7 +1371,8 @@ class ShadeAudioEngine private constructor(
             for (step in 1..steps) {
                 if (!isActive) return@launch
                 val progress = step.toFloat() / steps.toFloat()
-                val factor = sin(progress * PI / 2.0).toFloat().coerceIn(0f, 1f)
+                // Smooth perceptual ease-in curve so volume rises gently from silence instead of jumping up immediately
+                val factor = (progress * progress).coerceIn(0f, 1f)
                 val dest = effectiveTargetVolume()
                 player.volume = (startVol + (dest - startVol) * factor).coerceIn(0f, 1f)
                 delay(FADE_STEP_MS)
@@ -1389,6 +1463,7 @@ class ShadeAudioEngine private constructor(
 
     private fun maybeSkipPromoSegment(positionMs: Long, durationMs: Long) {
         if (!skipSponsorSegmentsEnabled || isCrossfading || isPauseFading) return
+        if (smartSleepFinishingLastSong) return
         if (!activePlayer.isPlaying) return
         val segments = activeSkipSegments
         if (segments.isEmpty()) return
@@ -1438,6 +1513,19 @@ class ShadeAudioEngine private constructor(
 
         val remainingMs = durationMs - positionMs
         if (remainingMs !in 450L..CROSSFADE_DURATION_MS) return
+
+        // Smart Sleep transition edge case: if timer is finishing or will expire during
+        // this transition, do NOT start the crossfade — treat the current song as the last one.
+        if (SmartSleepRules.shouldBlockTransition(
+                timerActive = _state.value.smartSleepActive,
+                finishingLastSong = smartSleepFinishingLastSong,
+                remainingMs = smartSleepRemainingMs(),
+                transitionDurationMs = remainingMs
+            )
+        ) {
+            enterSmartSleepLastSong()
+            return
+        }
 
         val preload = standbyPreload ?: return
         if (preload.deckIndex != standbyDeckIndex) return
@@ -1678,6 +1766,9 @@ class ShadeAudioEngine private constructor(
         userInitiated: Boolean = true,
         sourceLabel: String = ""
     ) {
+        if (userInitiated && smartSleepFinishingLastSong) {
+            clearSmartSleep(restoreNormalPlayback = false)
+        }
         if (tracks.isEmpty()) return
         val requestedTrack = tracks.getOrNull(startIndex)
         if (userInitiated && requestedTrack != null) {
@@ -2015,6 +2106,9 @@ class ShadeAudioEngine private constructor(
         allowCrossfade: Boolean = true,
         userInitiated: Boolean = false
     ) {
+        if (userInitiated && smartSleepFinishingLastSong) {
+            clearSmartSleep(restoreNormalPlayback = false)
+        }
         val qCurrent = queueManager.currentState()
         if (index !in qCurrent.items.indices) return
 
@@ -2092,6 +2186,15 @@ class ShadeAudioEngine private constructor(
      */
     private fun scheduleNextTrackPreload() {
         if (isCrossfading || dataSaverEnabled) return
+        if (SmartSleepRules.shouldBlockTransition(
+                timerActive = _state.value.smartSleepActive,
+                finishingLastSong = smartSleepFinishingLastSong,
+                remainingMs = smartSleepRemainingMs(),
+                transitionDurationMs = CROSSFADE_DURATION_MS
+            )
+        ) {
+            return
+        }
         val nextIndex = peekNextQueueIndex() ?: return
         val nextTrack = _state.value.queue.getOrNull(nextIndex) ?: return
         if (nextTrack.id in _unplayableTrackIds.value) {
@@ -2993,8 +3096,11 @@ class ShadeAudioEngine private constructor(
     }
 
     fun skipNext() {
+        if (smartSleepFinishingLastSong) {
+            clearSmartSleep(restoreNormalPlayback = false)
+        }
         val nextIndex = queueManager.peekNextPlayableIndex(userInitiated = true) ?: return
-        jumpToQueueIndex(nextIndex, allowCrossfade = true)
+        jumpToQueueIndex(nextIndex, allowCrossfade = true, userInitiated = true)
     }
 
     fun skipPrevious() {
@@ -3004,8 +3110,11 @@ class ShadeAudioEngine private constructor(
             seekTo(0L)
             return
         }
+        if (smartSleepFinishingLastSong) {
+            clearSmartSleep(restoreNormalPlayback = false)
+        }
         val prevIndex = queueManager.peekPreviousPlayableIndex() ?: 0
-        jumpToQueueIndex(prevIndex, allowCrossfade = false)
+        jumpToQueueIndex(prevIndex, allowCrossfade = false, userInitiated = true)
     }
 
     private fun skipShortTrackSilently() {
@@ -3063,6 +3172,20 @@ class ShadeAudioEngine private constructor(
         if (isCrossfading) return
         val current = _state.value
         current.currentTrack?.let { onTrackFinishedNaturallyListener?.invoke(it) }
+
+        // Smart Finish: stop cleanly at full end of last song regardless of Repeat/Shuffle/Autoplay.
+        if (smartSleepFinishingLastSong ||
+            (current.smartSleepActive && smartSleepEndElapsedMs > 0L && smartSleepRemainingMs() <= 0L)
+        ) {
+            playerA.pause()
+            playerB.pause()
+            clearSmartSleep(restoreNormalPlayback = false)
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            focusStateMachine.onEvent(AudioFocusEvent.SleepTimerFired(System.currentTimeMillis()), focusPolicy)
+            abandonAudioFocus()
+            return
+        }
+
         when (current.repeatMode) {
             RepeatMode.ONE -> {
                 val track = current.currentTrack
@@ -3124,23 +3247,45 @@ class ShadeAudioEngine private constructor(
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
-        sleepTimerJob?.cancel()
         if (minutes <= 0) {
-            _state.update { it.copy(sleepTimerRemainingSec = 0) }
+            clearSmartSleep(restoreNormalPlayback = true)
             return
         }
+        sleepTimerJob?.cancel()
+        val durationMs = minutes * 60_000L
+        smartSleepEndElapsedMs = android.os.SystemClock.elapsedRealtime() + durationMs
+        val wasFinishing = smartSleepFinishingLastSong
+        smartSleepFinishingLastSong = false
+        playerA.pauseAtEndOfMediaItems = false
+        playerB.pauseAtEndOfMediaItems = false
+        acquireSmartSleepWakeLock(durationMs)
+
         val totalSec = minutes * 60
-        _state.update { it.copy(sleepTimerRemainingSec = totalSec) }
+        _state.update {
+            it.copy(
+                sleepTimerRemainingSec = totalSec,
+                smartSleepActive = true,
+                smartSleepFinishingLastSong = false
+            )
+        }
+        if (wasFinishing && activePlayer.playbackState == Player.STATE_READY) {
+            scheduleNextTrackPreload()
+        }
+
         sleepTimerJob = scope.launch {
-            var remaining = totalSec
-            while (remaining > 0 && isActive) {
-                delay(1000L)
-                remaining--
-                _state.update { it.copy(sleepTimerRemainingSec = remaining) }
-            }
-            if (remaining <= 0) {
-                focusStateMachine.onEvent(AudioFocusEvent.SleepTimerFired(System.currentTimeMillis()), focusPolicy)
-                pauseWithFade(durationMs = 1_500L)
+            while (isActive) {
+                val remMs = smartSleepRemainingMs()
+                if (remMs <= 0L) {
+                    enterSmartSleepLastSong()
+                    break
+                }
+                val remSec = ((remMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                _state.update {
+                    if (it.sleepTimerRemainingSec == remSec && it.smartSleepActive) it
+                    else it.copy(sleepTimerRemainingSec = remSec, smartSleepActive = true, smartSleepFinishingLastSong = false)
+                }
+                // Check again when timer nears crossfade window or next second tick
+                delay(minOf(1000L, remMs))
             }
         }
     }
@@ -3186,6 +3331,7 @@ class ShadeAudioEngine private constructor(
         crossfadeJob?.cancel()
         outgoingFadeOutJob?.cancel()
         sleepTimerJob?.cancel()
+        releaseSmartSleepWakeLock()
         positionJob?.cancel()
         persistDebounceJob?.cancel()
         focusFlapJob?.cancel()
@@ -3221,7 +3367,7 @@ class ShadeAudioEngine private constructor(
         // Smooth ear-friendly ramp and equal-power crossfade timings
         private const val FADE_STEP_MS = 10L
         private const val PAUSE_FADE_MS = 160L
-        private const val RESUME_FADE_MS = 200L
+        private const val RESUME_FADE_MS = 900L
         private const val START_FADE_MS = 140L
         private const val TRACK_SWITCH_FADE_MS = 100L
         private const val CROSSFADE_DURATION_MS = 5_000L

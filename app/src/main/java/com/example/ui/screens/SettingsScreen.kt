@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material3.Button
@@ -320,9 +323,14 @@ fun SettingsScreen(
         "clear local listening history"
     )
 
+    val matchAboutMe = matchesSetting(
+        "about", "about me", "sawon mukherjee", "creator", "developer",
+        "github", "star", "repository", "open source"
+    )
+
     val anySearchMatch = matchEqualizer || matchStats || matchUpdate ||
         showProfileGroup || matchAppearance || showAudioGroup ||
-        matchSmartDownloads || matchPrivacyFilters
+        matchSmartDownloads || matchPrivacyFilters || matchAboutMe
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -1928,6 +1936,115 @@ fun SettingsScreen(
                                             ),
                                             color = dangerColor
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ──────────────────────────────────────────────────────────────
+                // GROUP 6: ABOUT ME
+                // ──────────────────────────────────────────────────────────────
+                if (matchAboutMe) {
+                    item(key = "header_about_me") {
+                        SettingsCategoryHeader("ABOUT")
+                    }
+                    item(key = "card_about_me") {
+                        val githubRepoUrl = "https://github.com/Sawon76/JellyBeat"
+
+                        Surface(
+                            shape = SquircleShape(24.dp),
+                            color = glassFill,
+                            border = BorderStroke(1.dp, glassBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_about_me_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(SquircleShape(12.dp))
+                                            .background(tokens.accent.copy(alpha = 0.12f))
+                                            .border(1.dp, tokens.accent.copy(alpha = 0.25f), SquircleShape(12.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = "About me",
+                                            tint = tokens.accent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = "About Me",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = tokens.fgPrimary
+                                        )
+                                        Text(
+                                            text = "JellyBeat · v${BuildConfig.VERSION_NAME}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.fgTertiary
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = "I am Sawon Mukherjee, creator of JellyBeat. I built this fast, ad-free, privacy-first music player to make listening simple and enjoyable.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.fgSecondary
+                                )
+
+                                // Clickable GitHub repo card
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(SquircleShape(14.dp))
+                                        .clickable {
+                                            runCatching {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(githubRepoUrl))
+                                                localContext.startActivity(intent)
+                                            }
+                                        }
+                                        .testTag("settings_github_link"),
+                                    shape = SquircleShape(14.dp),
+                                    color = tokens.accent.copy(alpha = if (tokens.isDark) 0.11f else 0.09f),
+                                    border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.30f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Star,
+                                            contentDescription = "Star on GitHub",
+                                            tint = tokens.accent,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "github.com/Sawon76/JellyBeat",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = tokens.accent
+                                            )
+                                            Text(
+                                                text = "If you like the app, please consider giving it a star.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = tokens.fgSecondary
+                                            )
+                                        }
                                     }
                                 }
                             }
