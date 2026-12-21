@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -97,6 +98,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -117,6 +119,7 @@ import com.example.model.Track
 import com.example.ui.components.LiquidGlassToggle
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.AppIconPreset
 import com.example.ui.theme.LocalShadeTokens
 import com.example.ui.theme.ShadeThemePreset
 import com.example.ui.theme.tokensFor
@@ -145,6 +148,7 @@ fun SettingsScreen(
     onRemoveFavoriteArtist: (String) -> Unit = {},
     onSelectTheme: (ShadeThemePreset) -> Unit,
     onSelectAccent: (AccentPreset) -> Unit,
+    onSelectAppIcon: (AppIconPreset) -> Unit = {},
     onSelectStreamingQuality: (String) -> Unit = {},
     onToggleDataSaver: (Boolean) -> Unit = {},
     onToggleHideShortSongs: (Boolean) -> Unit = {},
@@ -285,7 +289,8 @@ fun SettingsScreen(
     val matchAppearance = matchesSetting(
         "appearance", "theme studio", "crafted palettes", "dark", "light",
         "calm dark", "calm light", "graphite", "nord", "pastel", "snow",
-        "accent color", "highlight brush", "sage", "emerald", "volt", "coral", "ice", "magenta"
+        "accent color", "highlight brush", "sage", "emerald", "volt", "coral", "ice", "magenta",
+        "app icon", "icon", "launcher", "classic", "sunset", "midnight", "mono", "mint"
     )
 
     val matchPlaybackData = matchesSetting(
@@ -1178,10 +1183,12 @@ fun SettingsScreen(
                         AppearanceSettingsCard(
                             themePreset = settings.themePreset,
                             accentPreset = settings.accentPreset,
+                            appIconPreset = settings.appIconPreset,
                             expanded = isSearching || appearanceExpanded,
                             onToggle = { appearanceExpanded = !appearanceExpanded },
                             onSelectTheme = onSelectTheme,
-                            onSelectAccent = onSelectAccent
+                            onSelectAccent = onSelectAccent,
+                            onSelectAppIcon = onSelectAppIcon
                         )
                     }
                 }
@@ -2684,10 +2691,12 @@ private fun checkContrastFor(swatch: Color): Color =
 private fun AppearanceSettingsCard(
     themePreset: ShadeThemePreset,
     accentPreset: AccentPreset,
+    appIconPreset: AppIconPreset = AppIconPreset.DEFAULT,
     expanded: Boolean,
     onToggle: () -> Unit,
     onSelectTheme: (ShadeThemePreset) -> Unit,
-    onSelectAccent: (AccentPreset) -> Unit
+    onSelectAccent: (AccentPreset) -> Unit,
+    onSelectAppIcon: (AppIconPreset) -> Unit = {}
 ) {
     val tokens = LocalShadeTokens.current
     val outerFill = if (tokens.isDark) Color.White.copy(alpha = 0.06f) else tokens.bgRaised.copy(alpha = 0.90f)
@@ -2924,6 +2933,113 @@ private fun AppearanceSettingsCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(20.dp))
+                    HorizontalDivider(thickness = 1.dp, color = dividerColor)
+                    Spacer(Modifier.height(18.dp))
+
+                    // App Icon section
+                    Text(
+                        text = "App Icon",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.fgPrimary
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "Updates your home screen & app drawer icon",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.fgTertiary
+                    )
+                    Spacer(Modifier.height(14.dp))
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AppIconPreset.entries.chunked(3).forEach { rowIcons ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowIcons.forEach { iconPreset ->
+                                    val selected = appIconPreset == iconPreset
+                                    val cardBg = if (selected) {
+                                        tokens.accent.copy(alpha = if (tokens.isDark) 0.14f else 0.10f)
+                                    } else {
+                                        if (tokens.isDark) Color.White.copy(alpha = 0.04f) else tokens.bgOverlay
+                                    }
+                                    val cardBorder = if (selected) {
+                                        tokens.accent
+                                    } else {
+                                        if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.hairlineDefault
+                                    }
+                                    Surface(
+                                        shape = SquircleShape(16.dp),
+                                        color = cardBg,
+                                        border = BorderStroke(if (selected) 1.5.dp else 1.dp, cardBorder),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(SquircleShape(16.dp))
+                                            .clickable { onSelectAppIcon(iconPreset) }
+                                            .testTag("app_icon_preset_${iconPreset.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Box(modifier = Modifier.size(54.dp)) {
+                                                Image(
+                                                    painter = painterResource(id = iconPreset.previewRes),
+                                                    contentDescription = "${iconPreset.label} app icon",
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .clip(SquircleShape(14.dp))
+                                                        .border(
+                                                            1.dp,
+                                                            Color.White.copy(alpha = if (tokens.isDark) 0.12f else 0.25f),
+                                                            SquircleShape(14.dp)
+                                                        )
+                                                )
+                                                if (selected) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .size(18.dp)
+                                                            .clip(CircleShape)
+                                                            .background(tokens.accent)
+                                                            .border(1.5.dp, tokens.bgBase, CircleShape),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = "Selected",
+                                                            tint = checkContrastFor(tokens.accent),
+                                                            modifier = Modifier.size(11.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                text = iconPreset.label,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (selected) tokens.fgPrimary else tokens.fgTertiary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowIcons.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }

@@ -645,7 +645,8 @@ fun ShadeTubeApp(
                                                 onOpenListenIdentify = { showListenIdentifySheet = true },
                                                 onOpenEqualizer = { navController.navigate(ROUTE_EQUALIZER) },
                                                 onOpenStats = { navController.navigate(ROUTE_STATS) },
-                                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
+                                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                                                hasAppUpdate = updateState.availableUpdate != null
                                             )
                                         }
 
@@ -755,7 +756,8 @@ fun ShadeTubeApp(
                                                 },
                                                 currentUserName = settings.userName,
                                                 onOpenEqualizer = { navController.navigate(ROUTE_EQUALIZER) },
-                                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
+                                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                                                hasAppUpdate = updateState.availableUpdate != null
                                             )
                                         }
                                     }
@@ -787,6 +789,7 @@ fun ShadeTubeApp(
                                     onRemoveFavoriteArtist = viewModel::removeFavoriteArtist,
                                     onSelectTheme = viewModel::setTheme,
                                     onSelectAccent = viewModel::setAccent,
+                                    onSelectAppIcon = viewModel::setAppIcon,
                                     onSelectStreamingQuality = viewModel::setStreamingQuality,
                                     onToggleDataSaver = viewModel::setDataSaverEnabled,
                                     onToggleHideShortSongs = viewModel::setHideShortSongsEnabled,

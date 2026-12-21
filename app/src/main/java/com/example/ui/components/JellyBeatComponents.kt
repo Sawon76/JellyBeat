@@ -251,6 +251,7 @@ fun ExpressiveTopHeaderBar(
     onListenIdentifyClick: (() -> Unit)? = null,
     onEqualizerClick: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
+    showSettingsUpdateBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
@@ -345,22 +346,38 @@ fun ExpressiveTopHeaderBar(
             }
             if (onSettingsClick != null) {
                 Spacer(Modifier.width(2.dp))
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(tokens.accentTintSoft)
-                        .border(1.5.dp, tokens.accent.copy(alpha = 0.72f), CircleShape)
-                        .clickable(onClick = onSettingsClick)
-                        .testTag("header_settings_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = stringResource(R.string.nav_settings),
-                        tint = tokens.fgPrimary,
-                        modifier = Modifier.size(19.dp)
-                    )
+                Box(modifier = Modifier.size(36.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(tokens.accentTintSoft)
+                            .border(1.5.dp, tokens.accent.copy(alpha = 0.72f), CircleShape)
+                            .clickable(onClick = onSettingsClick)
+                            .testTag("header_settings_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = if (showSettingsUpdateBadge) {
+                                "${stringResource(R.string.nav_settings)}, update available"
+                            } else {
+                                stringResource(R.string.nav_settings)
+                            },
+                            tint = tokens.fgPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    if (showSettingsUpdateBadge) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(9.dp)
+                                .background(Color(0xFFFF8A00), CircleShape)
+                                .border(1.5.dp, tokens.bgBase, CircleShape)
+                                .testTag("header_settings_update_dot")
+                        )
+                    }
                 }
             }
         }

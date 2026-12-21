@@ -112,6 +112,7 @@ fun HomeScreen(
     onOpenEqualizer: () -> Unit,
     onOpenStats: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    hasAppUpdate: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
@@ -264,7 +265,8 @@ fun HomeScreen(
                 onStatsClick = null,
                 onListenIdentifyClick = onOpenListenIdentify,
                 onEqualizerClick = onOpenEqualizer,
-                onSettingsClick = onOpenSettings
+                onSettingsClick = onOpenSettings,
+                showSettingsUpdateBadge = hasAppUpdate
             )
             if (settings.privateSession) {
                 Row(

@@ -166,6 +166,7 @@ fun LibraryScreen(
     currentUserName: String = "",
     onOpenEqualizer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    hasAppUpdate: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
@@ -223,7 +224,8 @@ fun LibraryScreen(
                 onStatsClick = null,
                 onListenIdentifyClick = onOpenListenIdentify,
                 onEqualizerClick = onOpenEqualizer,
-                onSettingsClick = onOpenSettings
+                onSettingsClick = onOpenSettings,
+                showSettingsUpdateBadge = hasAppUpdate
             )
 
             // Persistent Navigation Pills: 4-column single row on wide tablets, 2x2 grid on phones

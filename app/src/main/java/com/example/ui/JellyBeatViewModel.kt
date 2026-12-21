@@ -52,6 +52,8 @@ import com.example.model.Track
 import com.example.model.TrackSource
 import com.example.security.InputSanitizer
 import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.AppIconManager
+import com.example.ui.theme.AppIconPreset
 import com.example.ui.theme.ShadeThemePreset
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
@@ -2147,6 +2149,11 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTheme(preset: ShadeThemePreset) = viewModelScope.launch { prefs.setTheme(preset) }
     fun setAccent(preset: AccentPreset) = viewModelScope.launch { prefs.setAccent(preset) }
+
+    fun setAppIcon(preset: AppIconPreset) = viewModelScope.launch {
+        prefs.setAppIcon(preset)
+        AppIconManager.applyIcon(getApplication(), preset)
+    }
     fun setPrivateSession(enabled: Boolean) = viewModelScope.launch {
         prefs.setPrivateSession(enabled)
         showToast(if (enabled) "Private session active (history paused)" else "Private session off")

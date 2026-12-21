@@ -15,6 +15,7 @@ import com.example.audio.ShortSongFilter
 import com.example.audio.SmartSleepRules
 import com.example.model.EqPreset
 import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.AppIconPreset
 import com.example.ui.theme.ShadeThemePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -83,7 +84,8 @@ data class UserSettings(
     val playSearchFromResults: Boolean = true,
     val hideShortSongsEnabled: Boolean = true,
     val minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS,
-    val smartSleepLastMinutes: Int = SmartSleepRules.DEFAULT_MINUTES
+    val smartSleepLastMinutes: Int = SmartSleepRules.DEFAULT_MINUTES,
+    val appIconPreset: AppIconPreset = AppIconPreset.DEFAULT
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -138,6 +140,7 @@ class PreferencesRepository(private val context: Context) {
         val HIDE_SHORT_SONGS_ENABLED = booleanPreferencesKey("hide_short_songs_enabled")
         val MIN_SONG_DURATION_MS = longPreferencesKey("min_song_duration_ms")
         val SMART_SLEEP_LAST_MINUTES = intPreferencesKey("smart_sleep_last_minutes")
+        val APP_ICON = stringPreferencesKey("app_icon_preset")
     }
 
     val settings: Flow<UserSettings> = context.shadeDataStore.data.map { prefs ->
@@ -208,7 +211,8 @@ class PreferencesRepository(private val context: Context) {
             minSongDurationMs = (prefs[Keys.MIN_SONG_DURATION_MS] ?: ShortSongFilter.MIN_SONG_DURATION_MS).coerceAtLeast(1_000L),
             smartSleepLastMinutes = SmartSleepRules.snapMinutes(
                 (prefs[Keys.SMART_SLEEP_LAST_MINUTES] ?: SmartSleepRules.DEFAULT_MINUTES).toFloat()
-            )
+            ),
+            appIconPreset = AppIconPreset.fromId(prefs[Keys.APP_ICON] ?: AppIconPreset.DEFAULT.id)
         )
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -303,6 +307,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAccent(preset: AccentPreset) {
         context.shadeDataStore.edit { it[Keys.ACCENT] = preset.id }
+    }
+
+    suspend fun setAppIcon(preset: AppIconPreset) {
+        context.shadeDataStore.edit { it[Keys.APP_ICON] = preset.id }
     }
 
     suspend fun setPrivateSession(enabled: Boolean) {

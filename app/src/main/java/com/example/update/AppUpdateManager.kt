@@ -19,6 +19,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.remote.SharedHttpClient
 import com.example.security.InputSanitizer
+import com.example.ui.theme.AppIconManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -317,7 +318,7 @@ class AppUpdateManager(private val context: Context) {
         }
 
         val notification = NotificationCompat.Builder(appContext, UPDATE_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(AppIconManager.getActiveIcon(appContext).notificationSmallIconRes)
             .setContentTitle("JellyBeat v${update.versionName} Available")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
