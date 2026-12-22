@@ -53,45 +53,45 @@ data class DockSpec(
     val indicatorHeight: Dp = 46.dp,
     val indicatorMinWidth: Dp = 74.dp,
     val indicatorLabelHorizontalPadding: Dp = 26.dp,
-    val lensBleedPadding: Dp = 10.dp,
+    val lensBleedPadding: Dp = 22.dp,
 
     // Normalized tab center X positions across dock width for the 5-tab WhatsApp layout
     // ("Communities" gets a wider slot because its label is longer).
     val fiveTabCenters: List<Float> = listOf(0.13f, 0.30f, 0.50f, 0.71f, 0.88f),
 
-    // --- Resting Look (Smoked Dark Glass + Luminance Floor) ---
+    // --- Resting Look (Luminous Frosted Liquid Glass + Translucent Dark Pill) ---
     val dockFillColor: Color = Color(0xFF1C1C1E),
-    val dockFillAlpha: Float = 0.74f,
-    val dockLuminanceFloorAlpha: Float = 0.085f,
+    val dockFillAlpha: Float = 0.24f,
+    val dockLuminanceFloorAlpha: Float = 0.135f,
     val backdropBlurRadius: Dp = 24.dp,
-    val backdropSaturation: Float = 1.15f,
-    val rimTopHighlightAlpha: Float = 0.18f,
-    val rimBottomHighlightAlpha: Float = 0.04f,
+    val backdropSaturation: Float = 1.55f,
+    val rimTopHighlightAlpha: Float = 0.40f,
+    val rimBottomHighlightAlpha: Float = 0.24f,
     val rimWidth: Dp = 1.dp,
-    val outerEdgeShadowAlpha: Float = 0.28f,
-    val dropShadowAlpha: Float = 0.25f,
+    val outerEdgeShadowAlpha: Float = 0.32f,
+    val dropShadowAlpha: Float = 0.24f,
     val dropShadowBlur: Dp = 20.dp,
     val dropShadowOffsetY: Dp = 6.dp,
-    val restingPillColor: Color = Color(0xFF0B0B0B),
-    val restingPillAlpha: Float = 0.55f,
-    val unselectedIconAlpha: Float = 0.90f,
-    val unselectedLabelAlpha: Float = 0.78f,
+    val restingPillColor: Color = Color(0xFF050507),
+    val restingPillAlpha: Float = 0.54f,
+    val unselectedIconAlpha: Float = 0.96f,
+    val unselectedLabelAlpha: Float = 0.90f,
 
     // --- Lens Optics (AGSL Shader on API 33+, Fallback below) ---
     val inflatedScale: Float = 1.37f,          // Vertical bulge: ~63dp on a 54dp dock (+4.5dp top & bottom)
     val inflatedHorizontalScale: Float = 1.18f, // Capsule width growth so end tabs wrap beyond dock ends
     val maxVerticalOverflow: Dp = 9.dp,        // Total vertical overflow beyond dockHeight (~4.5dp top & bottom)
-    val maxHorizontalOverflow: Dp = 5.5.dp,    // How far the bubble can extend beyond left/right dock ends
+    val maxHorizontalOverflow: Dp = 12.dp,     // How far the bubble can extend beyond left/right dock ends
     val horizontalClampInset: Dp = 1.5.dp,
-    val fallbackMagnifyScale: Float = 1.15f,
-    val magnification: Float = 1.18f,
-    val dockPinchDepth: Dp = 2.4.dp,           // Subtle vertical shrink depth of the dock inside & adjacent to the bubble
-    val lensRimWidth: Dp = 12.dp,
-    val refractionStrength: Dp = 11.5.dp,
-    val dispersionOffset: Dp = 3.2.dp,
-    val velocityDispersionBoost: Float = 0.55f,
-    val specularIntensity: Float = 0.78f,
-    val lensBorderWidth: Dp = 1.dp,
+    val fallbackMagnifyScale: Float = 1.14f,
+    val magnification: Float = 1.16f,
+    val dockPinchDepth: Dp = 0.dp,             // Undeformed straight dock capsule behind the refractive bubble
+    val lensRimWidth: Dp = 14.dp,
+    val refractionStrength: Dp = 8.5.dp,
+    val dispersionOffset: Dp = 6.0.dp,
+    val velocityDispersionBoost: Float = 0.45f,
+    val specularIntensity: Float = 0.72f,
+    val lensBorderWidth: Dp = 0.9.dp,
 
     // --- Spring Physics & Timing ---
     val xDampingRatio: Float = 0.68f,

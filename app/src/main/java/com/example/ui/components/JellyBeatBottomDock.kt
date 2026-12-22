@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import com.example.ui.theme.LocalShadeTokens
 
 @Immutable
 data class DockDestination(
@@ -33,6 +34,7 @@ fun JellyBeatBottomDock(
     externalScrollFraction: (() -> Float)? = null,
     isExternalScrollActive: Boolean = false
 ) {
+    val tokens = LocalShadeTokens.current
     val resolvedLabels = destinations.map { stringResource(it.labelRes) }
     val tabs = remember(destinations, resolvedLabels) {
         destinations.mapIndexed { index, dest ->
@@ -58,6 +60,7 @@ fun JellyBeatBottomDock(
         modifier = modifier,
         spec = spec,
         backdropState = backdropState,
+        selectedContentColor = tokens.accent,
         onScrubProgress = onScrubProgress,
         externalScrollFraction = externalScrollFraction,
         isExternalScrollActive = isExternalScrollActive

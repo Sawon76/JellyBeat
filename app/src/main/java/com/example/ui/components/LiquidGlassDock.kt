@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -55,6 +56,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -133,6 +135,7 @@ fun LiquidGlassDock(
     modifier: Modifier = Modifier,
     spec: DockSpec = DockSpec.Default,
     backdropState: LiquidGlassBackdropState? = null,
+    selectedContentColor: Color = Color.White,
     onScrubProgress: ((Float) -> Unit)? = null,
     externalScrollFraction: (() -> Float)? = null,
     isExternalScrollActive: Boolean = false
@@ -493,12 +496,12 @@ fun LiquidGlassDock(
             val maxAllowedHalfW = ((dockWidthPx + maxHorizontalOverflowPx * 2f) * 0.5f).coerceAtLeast(rawHalfH)
             val rawHalfW = (lensWidth.value * 0.5f * scaleX).coerceIn(rawHalfH, maxAllowedHalfW)
 
-            // When inflated near the left or right end tab, gently bias the bubble outward (~2dp)
-            // so the rounded glass endcap wraps ~5dp beyond the dock's left/right end (matching iOS 26),
-            // while remaining concentrically +4dp inside the dock at rest (inflateProgress == 0).
+            // When inflated near the left or right end tab, bias the bubble outward so the rounded
+            // glass endcap wraps generously beyond the dock's left/right end (matching iOS 26),
+            // while remaining concentrically inset inside the dock at rest (inflateProgress == 0).
             val dockMidX = dockWidthPx * 0.5f
             val endNorm = ((lensCenterX.value - dockMidX) / dockMidX.coerceAtLeast(1f)).coerceIn(-1f, 1f)
-            val endOutwardBiasPx = endNorm * (maxHorizontalOverflowPx * 0.36f) * inflateProgress.coerceIn(0f, 1f)
+            val endOutwardBiasPx = endNorm * (maxHorizontalOverflowPx * 0.78f) * inflateProgress.coerceIn(0f, 1f)
             val biasedCenterX = lensCenterX.value + endOutwardBiasPx
 
             // Allow outer edge to extend up to maxHorizontalOverflowPx beyond dock ends when inflated
@@ -535,6 +538,7 @@ fun LiquidGlassDock(
         }
 
         var dockOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+        var hostOriginInRoot by remember { mutableStateOf(Offset.Zero) }
         val fallbackDockLayer = rememberGraphicsLayer()
 
         // Soft drop shadow paint underneath the dock capsule
@@ -582,14 +586,17 @@ fun LiquidGlassDock(
                 }
         )
 
-        // Padded host layer: gives room for <= 2dp vertical overflow while keeping the
-        // RuntimeShader render target compact and exact.
+        // Padded host layer: gives room for vertical/horizontal bubble overhang and live
+        // backdrop refraction samples while keeping the RuntimeShader render target compact.
         Box(
             modifier = Modifier
                 .requiredSize(
                     width = dockWidthDp + spec.lensBleedPadding * 2,
                     height = dockHeightDp + spec.lensBleedPadding * 2
                 )
+                .onGloballyPositioned { coords ->
+                    hostOriginInRoot = coords.positionInRoot()
+                }
                 // Tap & Press-and-Drag gesture detector directly on the dock surface
                 .pointerInput(tabs.size, dockWidthPx) {
                     val touchSlop = viewConfig.touchSlop
@@ -650,8 +657,8 @@ fun LiquidGlassDock(
                                     val minC = centers.first()
                                     val maxC = centers.last()
                                     val rubberX = when {
-                                        currentLocalX < minC -> minC - rubberBand(minC - currentLocalX, dockWidthPx * 0.08f)
-                                        currentLocalX > maxC -> maxC + rubberBand(currentLocalX - maxC, dockWidthPx * 0.08f)
+                                        currentLocalX < minC -> minC - rubberBand(minC - currentLocalX, dockWidthPx * 0.16f)
+                                        currentLocalX > maxC -> maxC + rubberBand(currentLocalX - maxC, dockWidthPx * 0.16f)
                                         else -> currentLocalX
                                     }
                                     // Smooth instantaneous velocity blend so droplet contraction feels fluid
@@ -757,49 +764,39 @@ fun LiquidGlassDock(
                             right = center.x + clamped.halfWidth,
                             bottom = center.y + clamped.halfHeight
                         )
-                        val dockRect = Rect(
-                            left = bleedPx,
-                            top = bleedPx,
-                            right = bleedPx + dockWidthPx,
-                            bottom = bleedPx + dockHeightPx
-                        )
-                        val dockR = with(density) { spec.dockCornerRadius.toPx() }.coerceAtMost(dockHeightPx * 0.5f)
-                        val pinchPx = with(density) { spec.dockPinchDepth.toPx() }
-                        val pinchedDockOuter = buildPinchedDockPath(
-                            width = dockWidthPx,
-                            height = dockHeightPx,
-                            cornerRadius = dockR,
-                            bubbleCenterX = clamped.centerXInDock,
-                            bubbleHalfW = clamped.halfWidth,
-                            pinchPx = pinchPx,
-                            glassAmount = g,
-                            offsetX = bleedPx,
-                            offsetY = bleedPx
-                        )
                         val capsulePath = Path().apply {
                             addRoundRect(RoundRect(rect, CornerRadius(clamped.halfHeight, clamped.halfHeight)))
                         }
 
                         clipPath(capsulePath) {
-                            // Dark glass void fills the pinched top & bottom crescents inside the bubble
-                            drawRect(
-                                color = Color(0xFF060608).copy(alpha = 0.82f * g),
-                                topLeft = rect.topLeft,
-                                size = rect.size
-                            )
-                            // Magnified dock interior clipped to the exact straight-plateau pinched dock contour
-                            clipPath(pinchedDockOuter) {
-                                val mag = 1f + (spec.fallbackMagnifyScale - 1f) * g
-                                scale(scale = mag, pivot = center) {
-                                    drawLayer(fallbackDockLayer)
+                            // Live unblurred backdrop inside the bubble overhang (behind the dock)
+                            if (backdropState != null && backdropState.hasRecorded) {
+                                val delta = backdropState.originInRoot - hostOriginInRoot
+                                translate(left = delta.x, top = delta.y) {
+                                    drawLayer(backdropState.graphicsLayer)
                                 }
+                            } else {
+                                drawRect(
+                                    color = Color(0xFF0A0A0E).copy(alpha = 0.45f * g),
+                                    topLeft = rect.topLeft,
+                                    size = rect.size
+                                )
                             }
+
+                            // Magnified dock interior
+                            val mag = 1f + (spec.fallbackMagnifyScale - 1f) * g
+                            scale(scale = mag, pivot = center) {
+                                drawLayer(fallbackDockLayer)
+                            }
+
+                            // Clear glass specular top & bottom arcs
                             drawRect(
                                 brush = Brush.verticalGradient(
-                                    0.0f to Color(0xFF1EE0B8).copy(alpha = 0.22f * g),
-                                    0.12f to Color.Transparent,
-                                    0.88f to Color.Transparent,
-                                    1.0f to Color(0xFF1EE0B8).copy(alpha = 0.22f * g),
+                                    0.0f to Color.White.copy(alpha = 0.36f * spec.specularIntensity * g),
+                                    0.14f to Color.White.copy(alpha = 0.06f * g),
+                                    0.50f to Color.White.copy(alpha = 0.03f * g),
+                                    0.86f to Color.White.copy(alpha = 0.04f * g),
+                                    1.0f to Color.White.copy(alpha = 0.24f * spec.specularIntensity * g),
                                     startY = rect.top,
                                     endY = rect.bottom
                                 ),
@@ -810,7 +807,7 @@ fun LiquidGlassDock(
 
                         val strokePx = with(density) { spec.lensBorderWidth.toPx() }
                         drawRoundRect(
-                            color = Color(0xFF0A0A0E).copy(alpha = 0.72f * g),
+                            color = Color(0xFF08080C).copy(alpha = 0.56f * g),
                             topLeft = rect.topLeft,
                             size = rect.size,
                             cornerRadius = CornerRadius(clamped.halfHeight, clamped.halfHeight),
@@ -820,7 +817,30 @@ fun LiquidGlassDock(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // Actual 62dp dock pill centered inside the compact bleed host
+            // Layer 0 (API 33+): Live unblurred screen backdrop across the padded bleed halo
+            // when the glass lens is active. The AGSL shader masks everything outside
+            // (dock ∪ lens) to transparent, so this supplies real crisp screen pixels for the
+            // overhanging top/bottom/side curved rims of the liquid glass bubble to refract!
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                runtimeShader != null &&
+                backdropState != null &&
+                backdropState.hasRecorded
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                ) {
+                    if (glassAmount.value > 0.002f) {
+                        val delta = backdropState.originInRoot - hostOriginInRoot
+                        translate(left = delta.x, top = delta.y) {
+                            drawLayer(backdropState.graphicsLayer)
+                        }
+                    }
+                }
+            }
+
+            // Actual dock pill centered inside the compact bleed host
             Box(
                 modifier = Modifier
                     .size(width = dockWidthDp, height = dockHeightDp)
@@ -830,16 +850,15 @@ fun LiquidGlassDock(
             ) {
                 val capsuleShape = RoundedCornerShape(spec.dockCornerRadius)
 
-                // Layer 1: Blurred (24dp) + lightly saturated (1.15x) screen backdrop behind dock,
-                // clipped to the continuous pinched dock contour when the bubble is active so the
-                // outside dock shoulders slope smoothly right into the straight inside shrink line!
+                // Layer 1: Blurred (22dp) + saturated (1.45x) screen backdrop behind dock
                 if (backdropState != null && backdropState.hasRecorded) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawWithContent {
                                 val g = glassAmount.value
-                                if (g > 0.002f) {
+                                val pinchPx = spec.dockPinchDepth.toPx()
+                                if (g > 0.002f && pinchPx > 0.1f) {
                                     val activeVel = if (isDragging) dragVelocityPxPerSec else lensCenterX.velocity
                                     val clamped = computeClampedLens(activeVel)
                                     val r = spec.dockCornerRadius.toPx().coerceAtMost(size.height * 0.5f)
@@ -849,7 +868,7 @@ fun LiquidGlassDock(
                                         cornerRadius = r,
                                         bubbleCenterX = clamped.centerXInDock,
                                         bubbleHalfW = clamped.halfWidth,
-                                        pinchPx = spec.dockPinchDepth.toPx(),
+                                        pinchPx = pinchPx,
                                         glassAmount = g
                                     )
                                     clipPath(pinchPath) {
@@ -879,31 +898,41 @@ fun LiquidGlassDock(
                     }
                 }
 
-                // Layer 2: Smoked dark glass body + luminance floor (~#262626 over pure black)
-                // + 1dp top-to-bottom inner rim highlight + faint dark outer edge.
-                // Follows the exact continuous ───╲_________╱─── pinched contour when pressed!
+                // Layer 2: Luminous frosted liquid glass dock body + luminance floor +
+                // subtle glass sheen + crisp top & bottom specular bevel rim + thin dark outer edge
                 Canvas(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     val r = spec.dockCornerRadius.toPx().coerceAtMost(size.height * 0.5f)
                     val corner = CornerRadius(r, r)
                     val g = glassAmount.value
+                    val pinchPx = spec.dockPinchDepth.toPx()
                     val rimPx = spec.rimWidth.toPx()
                     val halfRim = rimPx * 0.5f
 
                     val fillAlpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropState != null) {
                         spec.dockFillAlpha
                     } else {
-                        (spec.dockFillAlpha + 0.14f).coerceAtMost(0.92f)
+                        (spec.dockFillAlpha + 0.36f).coerceAtMost(0.88f)
                     }
+
+                    val glassSheenBrush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.09f),
+                        0.15f to Color.White.copy(alpha = 0.02f),
+                        0.50f to Color.Transparent,
+                        0.85f to Color.White.copy(alpha = 0.015f),
+                        1.0f to Color.White.copy(alpha = 0.055f)
+                    )
 
                     val rimBrush = Brush.verticalGradient(
                         0.0f to Color.White.copy(alpha = spec.rimTopHighlightAlpha),
-                        0.45f to Color.White.copy(alpha = spec.rimTopHighlightAlpha * 0.35f),
+                        0.20f to Color.White.copy(alpha = spec.rimTopHighlightAlpha * 0.36f),
+                        0.52f to Color.White.copy(alpha = 0.10f),
+                        0.82f to Color.White.copy(alpha = spec.rimBottomHighlightAlpha * 0.48f),
                         1.0f to Color.White.copy(alpha = spec.rimBottomHighlightAlpha)
                     )
 
-                    if (g <= 0.002f) {
+                    if (g <= 0.002f || pinchPx <= 0.1f) {
                         drawRoundRect(
                             color = spec.dockFillColor.copy(alpha = fillAlpha),
                             cornerRadius = corner
@@ -914,6 +943,10 @@ fun LiquidGlassDock(
                                 cornerRadius = corner
                             )
                         }
+                        drawRoundRect(
+                            brush = glassSheenBrush,
+                            cornerRadius = corner
+                        )
                         drawRoundRect(
                             brush = rimBrush,
                             topLeft = Offset(halfRim, halfRim),
@@ -926,12 +959,11 @@ fun LiquidGlassDock(
                             topLeft = Offset.Zero,
                             size = size,
                             cornerRadius = corner,
-                            style = Stroke(width = rimPx * 0.75f)
+                            style = Stroke(width = rimPx * 0.8f)
                         )
                     } else {
                         val activeVel = if (isDragging) dragVelocityPxPerSec else lensCenterX.velocity
                         val clamped = computeClampedLens(activeVel)
-                        val pinchPx = spec.dockPinchDepth.toPx()
                         val outerPath = buildPinchedDockPath(
                             width = size.width,
                             height = size.height,
@@ -963,6 +995,10 @@ fun LiquidGlassDock(
                             )
                         }
                         drawPath(
+                            path = outerPath,
+                            brush = glassSheenBrush
+                        )
+                        drawPath(
                             path = innerRimPath,
                             brush = rimBrush,
                             style = Stroke(width = rimPx)
@@ -970,7 +1006,7 @@ fun LiquidGlassDock(
                         drawPath(
                             path = outerPath,
                             color = Color.Black.copy(alpha = spec.outerEdgeShadowAlpha),
-                            style = Stroke(width = rimPx * 0.75f)
+                            style = Stroke(width = rimPx * 0.8f)
                         )
                     }
                 }
@@ -994,9 +1030,41 @@ fun LiquidGlassDock(
                     }
                 }
 
-                // Layer 4: Tab icons + labels vertically centered inside the undistorted lens interior
+                // Layer 4: Dual-layer partial-clipped tab icons + labels.
+                // - Layer 4A (outside the bubble/pill): outline icon + unselected white, untouched.
+                // - Layer 4B (inside the bubble/pill): solid-filled icon + accent color.
+                // Clipped dynamically in the draw phase to the exact live bubble capsule so when
+                // the bubble overlaps one or two icons, ONLY the portion inside the bubble switches
+                // to solid fill + accent color while the outside portion remains untouched!
+                val buildLensClipPath: (Float) -> Path = { dockH ->
+                    val activeVel = if (isDragging) dragVelocityPxPerSec else lensCenterX.velocity
+                    val clamped = computeClampedLens(activeVel)
+                    val left = clamped.centerXInDock - clamped.halfWidth
+                    val top = dockH * 0.5f - clamped.halfHeight
+                    Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                rect = Rect(
+                                    left = left,
+                                    top = top,
+                                    right = left + clamped.halfWidth * 2f,
+                                    bottom = top + clamped.halfHeight * 2f
+                                ),
+                                cornerRadius = CornerRadius(clamped.halfHeight, clamped.halfHeight)
+                            )
+                        )
+                    }
+                }
+
+                // Layer 4A: Unselected tabs (outline + white) clipped strictly OUTSIDE the bubble
                 Layout(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipPath(buildLensClipPath(size.height), clipOp = ClipOp.Difference) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
                     content = {
                         tabs.forEachIndexed { index, tab ->
                             val isVisuallySelected = (index == visualSelectedIndex)
@@ -1010,10 +1078,54 @@ fun LiquidGlassDock(
                             ) {
                                 DockTabItem(
                                     tab = tab,
-                                    isSelected = isVisuallySelected,
+                                    isSelected = false,
+                                    isSemanticallySelected = isVisuallySelected,
+                                    includeSemantics = true,
+                                    selectedContentColor = selectedContentColor,
                                     spec = spec
                                 )
                             }
+                        }
+                    }
+                ) { measurables, constraints ->
+                    val width = constraints.maxWidth
+                    val height = constraints.maxHeight
+                    val loose = Constraints(
+                        minWidth = 0,
+                        maxWidth = width,
+                        minHeight = 0,
+                        maxHeight = height
+                    )
+                    val placeables = measurables.map { it.measure(loose) }
+                    layout(width, height) {
+                        placeables.forEachIndexed { index, placeable ->
+                            val cx = layoutTabCentersPx[index].roundToInt()
+                            val x = (cx - placeable.width / 2).coerceIn(0, (width - placeable.width).coerceAtLeast(0))
+                            val y = ((height - placeable.height) / 2).coerceAtLeast(0)
+                            placeable.placeRelative(x, y)
+                        }
+                    }
+                }
+
+                // Layer 4B: Selected tabs (solid filled + accent color) clipped strictly INSIDE the bubble
+                Layout(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipPath(buildLensClipPath(size.height), clipOp = ClipOp.Intersect) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                    content = {
+                        tabs.forEach { tab ->
+                            DockTabItem(
+                                tab = tab,
+                                isSelected = true,
+                                isSemanticallySelected = true,
+                                includeSemantics = false,
+                                selectedContentColor = selectedContentColor,
+                                spec = spec
+                            )
                         }
                     }
                 ) { measurables, constraints ->
@@ -1092,22 +1204,32 @@ fun LiquidGlassDock(
 private fun DockTabItem(
     tab: LiquidGlassTab,
     isSelected: Boolean,
+    isSemanticallySelected: Boolean = isSelected,
+    includeSemantics: Boolean = true,
+    selectedContentColor: Color,
     spec: DockSpec
 ) {
-    val iconColor = if (isSelected) Color.White else Color.White.copy(alpha = spec.unselectedIconAlpha)
-    val labelColor = if (isSelected) Color.White else Color.White.copy(alpha = spec.unselectedLabelAlpha)
-    val labelWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+    val iconColor = if (isSelected) selectedContentColor else Color.White.copy(alpha = spec.unselectedIconAlpha)
+    val labelColor = if (isSelected) selectedContentColor else Color.White.copy(alpha = spec.unselectedLabelAlpha)
+    // Match weight across selected/unselected layers so text sliced across the bubble edge aligns seamlessly
+    val labelWeight = FontWeight.SemiBold
+
+    val itemModifier = if (includeSemantics) {
+        Modifier
+            .testTag("nav_${tab.id}")
+            .semantics {
+                role = Role.Tab
+                selected = isSemanticallySelected
+                contentDescription = tab.label
+            }
+    } else {
+        Modifier
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .testTag("nav_${tab.id}")
-            .semantics {
-                role = Role.Tab
-                selected = isSelected
-                contentDescription = tab.label
-            }
+        modifier = itemModifier
     ) {
         Box(
             modifier = Modifier.size(if (tab.isAvatar) spec.avatarSize else spec.iconSize),
@@ -1337,82 +1459,98 @@ float2 sdNormal(float2 p, float2 b, float r) {
     return normalize(float2(dx, dy) + float2(1e-5, 1e-5));
 }
 
-float pinchPlateau(float x, float bubbleCenterX, float bubbleHalfW) {
-    float dx = abs(x - bubbleCenterX);
-    float flatEnd = bubbleHalfW * 0.62;
-    float rampEnd = bubbleHalfW * 1.08;
-    return 1.0 - smoothstep(flatEnd, max(rampEnd, flatEnd + 1.0), dx);
-}
-
-float sdPinchedDock(float2 pt, float2 dockCenter, float2 dockHalfSize, float dockR, float2 bubbleCenter, float2 bubbleHalfSize, float pinchPx, float glassAmt) {
-    float pFactor = pinchPlateau(pt.x, bubbleCenter.x, bubbleHalfSize.x);
-    float localHalfH = max(dockHalfSize.y - pinchPx * pFactor * glassAmt, 8.0);
-    return sdRoundedBox(pt - dockCenter, float2(dockHalfSize.x, localHalfH), min(dockR, localHalfH));
-}
-
-half4 sampleMagnifiedInterior(float2 samplePt, float2 dockCenter, float2 dockHalfSize, float dockR, float2 bubbleCenter, float2 bubbleHalfSize, float pinchPx, float glassAmt) {
-    float pFactor = pinchPlateau(samplePt.x, bubbleCenter.x, bubbleHalfSize.x);
-    float localHalfH = max(dockHalfSize.y - pinchPx * pFactor * glassAmt, 8.0);
-    float2 safePt = float2(
-        clamp(samplePt.x, dockCenter.x - dockHalfSize.x + 1.5, dockCenter.x + dockHalfSize.x - 1.5),
-        clamp(samplePt.y, dockCenter.y - localHalfH + 1.5, dockCenter.y + localHalfH - 1.5)
-    );
-    return content.eval(safePt);
+half4 sampleScene(float2 pt) {
+    float2 clampedPt = clamp(pt, float2(1.0), max(resolution - float2(1.0), float2(1.0)));
+    half4 c = content.eval(clampedPt);
+    if (c.a < half(0.98)) {
+        half fallbackA = half(0.42);
+        half4 fallback = half4(0.03 * fallbackA, 0.03 * fallbackA, 0.035 * fallbackA, fallbackA);
+        c = c + fallback * (half(1.0) - c.a);
+    }
+    return c;
 }
 
 half4 main(float2 coord) {
     half4 orig = content.eval(coord);
     if (glassAmount <= 0.001) return orig;
-    float2 p = coord - lensCenter;
-    float r = min(cornerRadius, min(lensHalfSize.x, lensHalfSize.y));
-    float d = sdRoundedBox(p, lensHalfSize, r);
-    if (d > borderWidth + 0.85) return orig;
-    float insideMask = 1.0 - smoothstep(-0.85, 0.85, d);
-    float strictInside = 1.0 - smoothstep(-1.0, 0.0, d);
-    float rimMask = smoothstep(-max(rimWidth, 1.0), 0.0, d) * strictInside;
-    float rimCurve = rimMask * rimMask * (3.0 - 2.0 * rimMask);
-    float rimSteep = rimCurve * rimCurve;
-    float2 n = sdNormal(p, lensHalfSize, r);
     float2 dockCenter = 0.5 * (dockBounds.xy + dockBounds.zw);
     float2 dockHalfSize = 0.5 * (dockBounds.zw - dockBounds.xy);
     float dockR = min(dockCornerRadius, dockHalfSize.y);
-    float dDockAtCoord = sdPinchedDock(coord, dockCenter, dockHalfSize, dockR, lensCenter, lensHalfSize, dockPinchPx, glassAmount);
-    float inPinchedDock = 1.0 - smoothstep(-0.85, 0.85, dDockAtCoord);
-    float effMag = mix(1.0, max(magnification, 1.0), glassAmount);
-    float sideRefract = rimCurve * refractionStrength * glassAmount;
-    float2 baseSample = (lensCenter + p / effMag) + float2(n.x * abs(n.x) * sideRefract, 0.0);
-    if (debugSampleCoords > 0.5) {
-        float2 uv = clamp((baseSample - dockBounds.xy) / max(dockBounds.zw - dockBounds.xy, float2(1.0)), float2(0.0), float2(1.0));
-        return mix(orig, half4(half(uv.x), half(uv.y), dDockAtCoord > 0.0 ? half(0.85) : half(0.0), 1.0), half(insideMask * glassAmount));
+    float dDock = sdRoundedBox(coord - dockCenter, dockHalfSize, dockR);
+    float dockMask = 1.0 - smoothstep(-0.85, 0.85, dDock);
+    half4 origDockOnly = orig * half(dockMask);
+    float2 p = coord - lensCenter;
+    float r = min(cornerRadius, min(lensHalfSize.x, lensHalfSize.y));
+    float d = sdRoundedBox(p, lensHalfSize, r);
+    float aa = 0.85;
+    float shadowRange = 6.0;
+    if (d > shadowRange) return origDockOnly;
+    if (d > borderWidth + aa) {
+        float shadowBand = (1.0 - smoothstep(0.0, shadowRange, d)) * dockMask;
+        origDockOnly.rgb *= half(1.0 - shadowBand * 0.18 * glassAmount);
+        return origDockOnly;
     }
-    float dirWeight = clamp(0.30 + 0.70 * abs(n.x) + 0.35 * abs(n.y), 0.25, 1.0);
-    float dispPx = rimCurve * dispersionOffset * dirWeight * glassAmount;
-    float2 dispVec = float2(n.x, n.y * 0.35) * dispPx;
-    half4 colR = sampleMagnifiedInterior(baseSample - dispVec, dockCenter, dockHalfSize, dockR, lensCenter, lensHalfSize, dockPinchPx, glassAmount);
-    half4 colG = sampleMagnifiedInterior(baseSample, dockCenter, dockHalfSize, dockR, lensCenter, lensHalfSize, dockPinchPx, glassAmount);
-    half4 colB = sampleMagnifiedInterior(baseSample + dispVec, dockCenter, dockHalfSize, dockR, lensCenter, lensHalfSize, dockPinchPx, glassAmount);
-    half4 dockInterior = half4(colR.r, colG.g, colB.b, max(colG.a, max(colR.a, colB.a)));
-    float pinchedEdgeLine = 1.0 - smoothstep(0.0, max(borderWidth * 1.35, 1.1), abs(dDockAtCoord));
-    float edgeHighlightAlpha = mix(0.07, 0.22, step(coord.y, dockCenter.y)) * pinchedEdgeLine * glassAmount;
-    dockInterior.rgb += half3(edgeHighlightAlpha + 0.025 * glassAmount * strictInside) * dockInterior.a;
-    half voidAlpha = half(0.72);
-    half4 voidGlass = half4(0.020 * voidAlpha, 0.020 * voidAlpha, 0.026 * voidAlpha, voidAlpha);
-    half4 refracted = mix(voidGlass, dockInterior, half(inPinchedDock));
-    float overhangMask = 1.0 - inPinchedDock;
-    float capWeight = clamp(abs(n.y) * abs(n.y) + 0.45 * abs(n.x) * abs(n.x) * overhangMask, 0.0, 1.0);
-    float outerBand = smoothstep(-3.8, -0.6, d) * (1.0 - smoothstep(-1.0, 0.2, d));
-    float innerBand = smoothstep(-5.8, -2.2, d) * (1.0 - smoothstep(-2.4, -0.6, d));
-    refracted.rgb += half3(0.08, 0.80, 0.70) * half(outerBand * capWeight * 0.36 * specularIntensity * glassAmount)
-                   + half3(0.64, 0.54, 0.16) * half(innerBand * capWeight * 0.26 * specularIntensity * glassAmount)
-                   + half3(0.22, 0.36, 0.90) * half(innerBand * abs(n.x) * 0.24 * specularIntensity * glassAmount);
+    float insideMask = 1.0 - smoothstep(-aa, aa, d);
+    float strictInside = 1.0 - smoothstep(-1.0, 0.0, d);
+    float rimW = max(rimWidth, 2.0);
+    float edge = clamp(1.0 + d / rimW, 0.0, 1.0) * strictInside;
+    float rimSmooth = edge * edge * (3.0 - 2.0 * edge);
+    float domeSlope = edge / sqrt(max(1.0 - edge * edge * 0.86, 0.14));
+    float slopeNorm = clamp(domeSlope / 2.67, 0.0, 1.0);
+    float2 n = sdNormal(p, lensHalfSize, r);
+    float circleDelta = sqrt(max(r * r - dockHalfSize.y * dockHalfSize.y, 0.0));
+    float xMeet = max(lensHalfSize.x - r, 0.0) + circleDelta;
+    float flatEnd = max(lensHalfSize.x - r * 0.92, 0.0);
+    float pinchX = 1.0 - smoothstep(flatEnd, max(xMeet, flatEnd + 1.0), abs(p.x));
+    float effMagX = mix(1.0, max(magnification, 1.0), glassAmount);
+    float effMagY = mix(1.0, 1.0 + (max(magnification, 1.0) - 1.0) * 0.22, glassAmount * pinchX);
+    float distFromDockEndX = min(coord.x - dockBounds.x, dockBounds.z - coord.x);
+    float endCapOverhang = 1.0 - smoothstep(-2.0, max(rimW * 1.1, 16.0), distFromDockEndX);
+    float refractXMag = (rimSmooth * 0.35 + slopeNorm * 0.65) * (refractionStrength * 0.82) * glassAmount;
+    float refractXDir = mix(-1.0, 0.45, endCapOverhang);
+    float refractY = (rimSmooth * 0.45 + slopeNorm * 0.55) * refractionStrength * glassAmount * pinchX;
+    float iconZoneY = 1.0 - smoothstep(dockHalfSize.y * 0.58, dockHalfSize.y * 0.86, abs(p.y));
+    float cornerWarpY = -n.y * refractXMag * 0.52 * (1.0 - pinchX) * iconZoneY * (1.0 - endCapOverhang);
+    float2 baseSample = float2(
+        lensCenter.x + p.x / effMagX + n.x * refractXMag * refractXDir,
+        lensCenter.y + p.y / effMagY + n.y * refractY + cornerWarpY
+    );
+    if (debugSampleCoords > 0.5) {
+        float2 uv = clamp(baseSample / max(resolution, float2(1.0)), float2(0.0), float2(1.0));
+        return mix(origDockOnly, half4(half(uv.x), half(uv.y), half(pinchX), 1.0), half(insideMask * glassAmount));
+    }
+    float dispProfile = rimSmooth * 0.40 + slopeNorm * 0.60;
+    float dispScale = dispProfile * dispersionOffset * glassAmount;
+    float2 dispVec = float2(n.x * 1.25, n.y * 0.45 * pinchX + n.y * 0.65 * (1.0 - pinchX) * iconZoneY) * dispScale;
+    half4 sR2 = sampleScene(baseSample - dispVec * 1.25);
+    half4 sR1 = sampleScene(baseSample - dispVec * 0.60);
+    half4 sG0 = sampleScene(baseSample);
+    half4 sB1 = sampleScene(baseSample + dispVec * 0.60);
+    half4 sB2 = sampleScene(baseSample + dispVec * 1.25);
+    half rCh = sR2.r * half(0.50) + sR1.r * half(0.50);
+    half gCh = sR1.g * half(0.30) + sG0.g * half(0.40) + sB1.g * half(0.30);
+    half bCh = sB1.b * half(0.50) + sB2.b * half(0.50);
+    half aCh = max(sG0.a, max(max(sR2.a, sB2.a), max(sR1.a, sB1.a)));
+    half4 refracted = half4(rCh, gCh, bCh, aCh);
+    float centerClarity = 0.018 * glassAmount * strictInside;
+    refracted.rgb += half3(centerClarity) * refracted.a;
+    float tightLip = smoothstep(0.76, 0.96, edge) * (1.0 - smoothstep(0.96, 1.02, edge));
+    float topArc = smoothstep(-0.15, -0.88, n.y);
+    float bottomArc = smoothstep(0.20, 0.90, n.y);
     float ax = abs(n.x);
-    refracted.rgb += half3((smoothstep(-0.25, -0.90, n.y) * rimSteep * (1.0 - outerBand * 0.5) * 0.34 + (ax * ax * ax) * rimSteep * 0.18) * specularIntensity * glassAmount);
+    float sideGlint = ax * ax * ax * ax;
+    float specularLight = (
+        tightLip * (topArc * 0.36 + bottomArc * 0.18 + sideGlint * 0.10)
+    ) * specularIntensity * glassAmount;
+    refracted.rgb += half3(specularLight) * refracted.a;
+    float innerLipShade = smoothstep(0.90, 1.0, edge) * (0.12 + 0.10 * ax) * glassAmount;
+    refracted.rgb *= half(1.0 - innerLipShade);
     refracted.rgb = clamp(refracted.rgb, half3(0.0), half3(1.0));
     refracted.a = clamp(max(refracted.a, max(refracted.r, max(refracted.g, refracted.b))), half(0.0), half(1.0));
-    half4 result = mix(orig, refracted, half(insideMask * glassAmount));
-    float outlineMask = (1.0 - smoothstep(0.0, max(borderWidth, 0.6), abs(d))) * glassAmount;
-    half outlineA = half(outlineMask * 0.74);
-    half4 darkRim = half4(0.03 * outlineA, 0.03 * outlineA, 0.04 * outlineA, outlineA);
+    half4 result = mix(origDockOnly, refracted, half(insideMask * glassAmount));
+    float outlineMask = (1.0 - smoothstep(0.0, max(borderWidth, 0.60), abs(d))) * glassAmount;
+    half outlineA = half(outlineMask * 0.64);
+    half4 darkRim = half4(0.02 * outlineA, 0.02 * outlineA, 0.03 * outlineA, outlineA);
     return mix(result, darkRim, outlineA);
 }
 """

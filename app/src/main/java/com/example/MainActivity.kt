@@ -859,26 +859,27 @@ fun ShadeTubeApp(
                             }
                         }
                         }
-                    }
 
-                    // Bottom-to-top dark-to-transparent scrim from screen bottom to the bottom of the mini player above the dock
-                    if (!useRail && showPrimaryNav) {
-                        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        val miniPlayerBottomHeight = navBarBottom + 68.dp // navBar + 10.dp dock bottom + 54.dp dock + 4.dp gap to mini player bottom
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(miniPlayerBottomHeight)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to Color.Transparent,
-                                        0.45f to Color(0xFF060608).copy(alpha = 0.45f),
-                                        0.80f to Color(0xFF030305).copy(alpha = 0.80f),
-                                        1.0f to Color(0xFF000000).copy(alpha = 0.95f)
+                        // Smooth black-to-transparent gradient from screen bottom to the top of the dock
+                        // (navBar + 10dp bottom margin + 54dp dock height = navBar + 64dp), captured
+                        // inside the backdrop source so the dock and bubble overhang blend seamlessly.
+                        if (!useRail && showPrimaryNav) {
+                            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(navBarBottom + 64.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to Color.Transparent,
+                                            0.35f to Color.Black.copy(alpha = 0.28f),
+                                            0.70f to Color.Black.copy(alpha = 0.72f),
+                                            1.0f to Color.Black
+                                        )
                                     )
-                                )
-                        )
+                            )
+                        }
                     }
 
                     // True floating Mini-Player + Liquid Glass Bottom Dock overlaid over edge-to-edge content

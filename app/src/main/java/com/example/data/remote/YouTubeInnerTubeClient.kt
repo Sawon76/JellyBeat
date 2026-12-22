@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -112,6 +113,16 @@ class YouTubeInnerTubeClient(
         )
     )
 
+    private data class MusicWebSession(
+        val cookieHeader: String,
+        val visitorData: String,
+        val clientVersion: String,
+        val apiKey: String,
+        val fetchedAtMs: Long
+    ) {
+        val isUsable: Boolean get() = cookieHeader.isNotBlank()
+    }
+
     // Only verified videoIds are cached (never expiring stream URLs).
     private val videoIdCache = ConcurrentHashMap<String, String>()
     private val artistAvatarCache = ConcurrentHashMap<String, String>()
@@ -122,7 +133,11 @@ class YouTubeInnerTubeClient(
     @Volatile
     private var visitorDataFetchedAtMs: Long = 0L
 
+    @Volatile
+    private var cachedWebSession: MusicWebSession? = null
+
     private val visitorMutex = Mutex()
+    private val webSessionMutex = Mutex()
     private val rng = SecureRandom()
 
     private fun cacheKey(track: Track): String = "${track.id}|${track.title}|${track.artist}"
@@ -165,7 +180,92 @@ class YouTubeInnerTubeClient(
         }
     }
 
+    private suspend fun ensureMusicWebSession(
+        http: OkHttpClient,
+        forceRefresh: Boolean = false
+    ): MusicWebSession? {
+        val now = System.currentTimeMillis()
+        val existing = cachedWebSession
+        if (!forceRefresh && existing != null && existing.isUsable &&
+            (now - existing.fetchedAtMs) < VISITOR_DATA_TTL_MS
+        ) {
+            return existing
+        }
+        return webSessionMutex.withLock {
+            val recheck = cachedWebSession
+            if (!forceRefresh && recheck != null && recheck.isUsable &&
+                (System.currentTimeMillis() - recheck.fetchedAtMs) < VISITOR_DATA_TTL_MS
+            ) {
+                return@withLock recheck
+            }
+            val fetched = fetchMusicWebSession(http)
+            if (fetched != null && fetched.isUsable) {
+                cachedWebSession = fetched
+                if (fetched.visitorData.isNotBlank()) {
+                    cachedVisitorData = fetched.visitorData
+                    visitorDataFetchedAtMs = fetched.fetchedAtMs
+                }
+                fetched
+            } else {
+                recheck
+            }
+        }
+    }
+
+    /**
+     * Bootstraps an anonymous YouTube Music web session from `https://music.youtube.com/`,
+     * capturing session cookies (`__Secure-YNID`, `YSC`, `VISITOR_INFO1_LIVE`, etc.),
+     * live `INNERTUBE_CLIENT_VERSION`, `INNERTUBE_API_KEY`, and `VISITOR_DATA`.
+     * Without these cookies, `music.youtube.com/youtubei/v1/search` returns HTTP 403.
+     */
+    private fun fetchMusicWebSession(http: OkHttpClient): MusicWebSession? = runCatching {
+        val req = Request.Builder()
+            .url(YT_MUSIC_HOME_URL)
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val cookieMap = LinkedHashMap<String, String>()
+            var curResp: okhttp3.Response? = resp
+            while (curResp != null) {
+                for (rawCookie in curResp.headers("Set-Cookie")) {
+                    val pair = rawCookie.substringBefore(';').trim()
+                    val eq = pair.indexOf('=')
+                    if (eq > 0) {
+                        val name = pair.substring(0, eq).trim()
+                        val value = pair.substring(eq + 1).trim()
+                        if (name.isNotBlank() && value.isNotBlank()) {
+                            cookieMap.putIfAbsent(name, value)
+                        }
+                    }
+                }
+                curResp = curResp.priorResponse
+            }
+            val body = resp.body?.string().orEmpty()
+            val ver = LIVE_CLIENT_VERSION_REGEX.find(body)?.groupValues?.getOrNull(1)
+                ?.takeIf { it.isNotBlank() } ?: WEB_REMIX_VERSION
+            val apiKey = LIVE_API_KEY_REGEX.find(body)?.groupValues?.getOrNull(1).orEmpty()
+            val rawVd = LIVE_VISITOR_DATA_REGEX.find(body)?.groupValues?.getOrNull(1).orEmpty()
+            val decodedVd = runCatching { URLDecoder.decode(rawVd, "UTF-8") }.getOrDefault(rawVd)
+            val cookieHeader = cookieMap.entries.joinToString("; ") { (k, v) -> "$k=$v" }
+            if (cookieHeader.isBlank()) return@use null
+            MusicWebSession(
+                cookieHeader = cookieHeader,
+                visitorData = decodedVd,
+                clientVersion = ver,
+                apiKey = apiKey,
+                fetchedAtMs = System.currentTimeMillis()
+            )
+        }
+    }.getOrNull()
+
     private fun fetchFreshVisitorData(http: OkHttpClient): String {
+        fetchMusicWebSession(http)?.let { sess ->
+            cachedWebSession = sess
+            if (sess.visitorData.isNotBlank()) return sess.visitorData
+        }
         val payload = JSONObject().apply {
             put("context", webRemixContext("US"))
         }
@@ -301,67 +401,114 @@ class YouTubeInnerTubeClient(
     /** Fetches the YouTube Music radio / automix (`RDAMVM<videoId>`) for a seed videoId. */
     suspend fun fetchRelated(videoId: String, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {
         if (!VIDEO_ID_REGEX.matches(videoId)) return@withContext emptyList()
-        val payload = JSONObject().apply {
-            put("context", webRemixContext("US"))
+        val root = postMusicInnerTube(
+            baseUrl = YT_MUSIC_NEXT_URL,
+            gl = "US",
+            http = client
+        ) {
             put("videoId", videoId)
             put("playlistId", "RDAMVM$videoId")
             put("isAudioOnly", true)
-        }
-        val root = postJson(YT_MUSIC_NEXT_URL, payload, musicHeaders()) ?: return@withContext emptyList()
+        } ?: return@withContext emptyList()
         captureVisitorData(root)
         val out = mutableListOf<Track>()
         collectPanelItems(root, out, hashSetOf(videoId))
         out.take(limit)
     }
 
-    private fun postMusicSearch(query: String, gl: String, filterParams: String, http: OkHttpClient): JSONObject? {
-        val payload = JSONObject().apply {
-            put("context", webRemixContext(gl))
+    private suspend fun postMusicSearch(query: String, gl: String, filterParams: String, http: OkHttpClient): JSONObject? {
+        return postMusicInnerTube(
+            baseUrl = YT_MUSIC_SEARCH_URL,
+            gl = gl,
+            http = http
+        ) {
             put("query", query)
             put("params", filterParams)
         }
-        return postJson(YT_MUSIC_SEARCH_URL, payload, musicHeaders(), http)
     }
 
-    private fun webRemixContext(gl: String, visitorData: String? = cachedVisitorData.takeIf { it.isNotBlank() }) =
-        JSONObject().apply {
-            put("client", JSONObject().apply {
-                put("clientName", "WEB_REMIX")
-                put("clientVersion", WEB_REMIX_VERSION)
-                put("hl", "en")
-                put("gl", gl)
-                if (!visitorData.isNullOrBlank()) {
-                    put("visitorData", visitorData)
-                }
-            })
+    private suspend fun postMusicInnerTube(
+        baseUrl: String,
+        gl: String,
+        http: OkHttpClient,
+        populatePayload: JSONObject.() -> Unit
+    ): JSONObject? {
+        var session = ensureMusicWebSession(http, forceRefresh = false)
+        repeat(2) { attempt ->
+            val apiKey = session?.apiKey
+            val url = if (!apiKey.isNullOrBlank()) {
+                "$baseUrl&key=$apiKey"
+            } else {
+                baseUrl
+            }
+            val payload = JSONObject().apply {
+                put("context", webRemixContext(gl, session))
+                populatePayload()
+            }
+            val (code, json) = postJsonWithCode(url, payload, musicHeaders(session), http)
+            if (json != null) return json
+            if (attempt == 0 && (code == 403 || code == 401 || session == null)) {
+                session = ensureMusicWebSession(http, forceRefresh = true)
+            } else {
+                return null
+            }
         }
+        return null
+    }
 
-    private fun musicHeaders(): Map<String, String> = mapOf(
-        "Accept" to "application/json",
-        "User-Agent" to WEB_USER_AGENT,
-        "Origin" to "https://music.youtube.com",
-        "Referer" to "https://music.youtube.com/",
-        "X-YouTube-Client-Name" to "67",
-        "X-YouTube-Client-Version" to WEB_REMIX_VERSION
-    )
+    private fun webRemixContext(
+        gl: String,
+        session: MusicWebSession? = cachedWebSession,
+        visitorData: String? = session?.visitorData?.takeIf { it.isNotBlank() }
+            ?: cachedVisitorData.takeIf { it.isNotBlank() }
+    ) = JSONObject().apply {
+        put("client", JSONObject().apply {
+            put("clientName", "WEB_REMIX")
+            put("clientVersion", session?.clientVersion?.takeIf { it.isNotBlank() } ?: WEB_REMIX_VERSION)
+            put("hl", "en")
+            put("gl", gl)
+            if (!visitorData.isNullOrBlank()) {
+                put("visitorData", visitorData)
+            }
+        })
+    }
+
+    private fun musicHeaders(session: MusicWebSession? = cachedWebSession): Map<String, String> = buildMap {
+        put("Accept", "application/json")
+        put("Accept-Language", "en-US,en;q=0.9")
+        put("User-Agent", WEB_USER_AGENT)
+        put("Origin", "https://music.youtube.com")
+        put("Referer", "https://music.youtube.com/")
+        put("X-YouTube-Client-Name", "67")
+        put("X-YouTube-Client-Version", session?.clientVersion?.takeIf { it.isNotBlank() } ?: WEB_REMIX_VERSION)
+        session?.visitorData?.takeIf { it.isNotBlank() }?.let { put("X-Goog-Visitor-Id", it) }
+        session?.cookieHeader?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+    }
+
+    private fun postJsonWithCode(
+        url: String,
+        payload: JSONObject,
+        headers: Map<String, String>,
+        http: OkHttpClient = client
+    ): Pair<Int, JSONObject?> {
+        val builder = Request.Builder().url(url).header("Content-Type", "application/json")
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        val request = builder.post(payload.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
+        return runCatching {
+            http.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@use resp.code to null
+                val body = resp.body?.string() ?: return@use resp.code to null
+                resp.code to JSONObject(body)
+            }
+        }.getOrElse { -1 to null }
+    }
 
     private fun postJson(
         url: String,
         payload: JSONObject,
         headers: Map<String, String>,
         http: OkHttpClient = client
-    ): JSONObject? {
-        val builder = Request.Builder().url(url).header("Content-Type", "application/json")
-        headers.forEach { (k, v) -> builder.header(k, v) }
-        val request = builder.post(payload.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
-        return runCatching {
-            http.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                JSONObject(body)
-            }
-        }.getOrNull()
-    }
+    ): JSONObject? = postJsonWithCode(url, payload, headers, http).second
 
     // ------------------------------------------------------------------ Stream resolution
 
@@ -1014,6 +1161,7 @@ class YouTubeInnerTubeClient(
         const val VISIONOS_USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
+        private const val YT_MUSIC_HOME_URL = "https://music.youtube.com/"
         private const val YT_MUSIC_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
         private const val YT_MUSIC_NEXT_URL = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
         private const val YT_VISITOR_ID_URL = "https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
@@ -1023,7 +1171,7 @@ class YouTubeInnerTubeClient(
         private const val YT_MUSIC_SONGS_FILTER_PARAM = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
         private const val YT_MUSIC_VIDEOS_FILTER_PARAM = "EgWKAQIIAUICCAFqChAEEAUQAxAKEAk="
         private const val YT_MUSIC_ARTISTS_FILTER_PARAM = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
-        private const val WEB_REMIX_VERSION = "1.20260804.16.00"
+        private const val WEB_REMIX_VERSION = "1.20261213.16.00"
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
@@ -1035,6 +1183,9 @@ class YouTubeInnerTubeClient(
         private val VIDEO_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
         private val DURATION_REGEX = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
         private val VISITOR_SW_REGEX = Regex("""Cg[A-Za-z0-9%_-]{20,}""")
+        private val LIVE_CLIENT_VERSION_REGEX = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""")
+        private val LIVE_API_KEY_REGEX = Regex(""""INNERTUBE_API_KEY"\s*:\s*"([^"]+)"""")
+        private val LIVE_VISITOR_DATA_REGEX = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
         private val MUSIC_TYPE_LABELS = setOf("song", "video", "single", "album", "ep", "podcast", "episode")
         private val SURROUND_ITAGS = setOf(256, 258, 327, 328, 338, 380, 773)
     }

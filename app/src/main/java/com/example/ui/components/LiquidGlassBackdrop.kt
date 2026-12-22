@@ -316,9 +316,9 @@ fun LiquidGlassFrostedSheet(
             val r = cornerRadius.toPx()
             val corner = CornerRadius(r, r)
 
-            // Slightly higher fill alpha than the dock (78%) so dense playlist lists remain crisp
+            // Keep dense playlist sheets crisp and legible even when the dock is more translucent
             val fillAlpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropState != null) {
-                (spec.dockFillAlpha + 0.04f).coerceAtMost(0.84f)
+                (spec.dockFillAlpha + 0.04f).coerceIn(0.76f, 0.86f)
             } else {
                 0.92f
             }

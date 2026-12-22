@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v6.2.3%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v6.3%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-6.2.3-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-6.3-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v6.2.3** (latest update: **Custom App Icons** — Classic, Sunset, Midnight, Mono & Mint — and an **Update Indicator Badge** on the Settings button):*
+*Everything included up to **v6.3** (latest update: **Redesigned Liquid Glass Dock** with real-time live-backdrop refraction, pinched-in curvature, convex corner icon dispersion, partial accent-colored solid fills, bottom gradient fade, and **YouTube Music catalog session fix**):*
 
 ### 🎧 Music and Playback
 - **Native YouTube Music player** with no ads
@@ -69,7 +69,8 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 - **Offline romanized lyrics:** shows pronunciation spellings directly beneath every non-Latin word (Bangla, Hindi, Urdu, Punjabi, Tamil, Telugu, Arabic, Russian, Greek, Thai, Korean, Japanese, Chinese & more) with an **`Aa On / Aa Off`** toggle — 100% offline, never alters original lyrics
 
 ### 🎨 Design
-- **Clean, unified interface** across every screen with Apple-style continuous corners (squircles), accent-synced OKLCH gradients, frosted smoked-glass sheets, a refractive **Liquid Glass** floating bottom dock, and tactile Liquid Glass toggles & sliders
+- **Clean, unified interface** across every screen with Apple-style continuous corners (squircles), accent-synced OKLCH gradients, frosted smoked-glass sheets, a smooth bottom black-to-transparent dock fade, and tactile Liquid Glass toggles & sliders
+- **Upgraded Liquid Glass Floating Dock** with luminous frosted-glass translucency, real-time live-backdrop refraction in the overhanging bubble rims, continuous pinched-in dock curvature, convex corner icon refraction with 5-tap spectral chromatic dispersion, pixel-exact partial solid-fill & accent-color transitions for icons inside the bubble, and generous horizontal end-tab travel
 - **Redesigned Settings & Appearance** with a top search bar, organized category groups, Theme Studio window previews, glowing accent swatches, and **5 switchable App Icons** (**Classic**, **Sunset**, **Midnight**, **Mono**, **Mint**) that update your app drawer, shortcuts, and notifications
 - **Update indicator badge:** shows a small orange dot on the Settings button whenever a newer version is available
 - **Home screen, lock screen, and notification widgets** with expressive album artwork and quick controls
@@ -77,7 +78,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 ### ⚡ Performance and Security
 - **Data saver mode** and adjustable streaming/download audio quality
 - **Small cache** footprint with smart maintenance to save device storage
-- **Fast sync** for music streams, metadata, and synced lyrics
+- **Fast, reliable sync** for music streams, metadata, and synced lyrics — with automatic anonymous YouTube Music web session bootstrapping and retry handling so catalog discovery stays rock-solid
 - **Quiet background updates** for runtime extractors and in-app release checks
 - **Improved security** with strict input sanitization, private listening sessions, and local-first data storage
 
@@ -107,7 +108,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 No building required — ready-to-install APKs are published directly in [**GitHub Releases**](https://github.com/Sawon76/JellyBeat/releases/latest):
 
-1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository — or [**click here to download `JellyBeat.v_6.2.3.apk` directly**](https://github.com/Sawon76/JellyBeat/releases/download/v6.2.3/JellyBeat.v_6.2.3.apk).
+1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository — or [**click here to download `JellyBeat.v_6.3.apk` directly**](https://github.com/Sawon76/JellyBeat/releases/download/v6.3/JellyBeat.v_6.3.apk).
 2. Open the downloaded `.apk` on your Android device and tap **Install** *(allow "Install unknown apps" if prompted by Android)*.
 3. Once installed, JellyBeat also supports **in-app update checks** so staying on the latest release is effortless.
 
@@ -122,5 +123,5 @@ No building required — ready-to-install APKs are published directly in [**GitH
 ---
 
 <div align="center">
-  <sub>Made with ❤️ for music lovers · <b>JellyBeat v6.2.3</b></sub>
+  <sub>Made with ❤️ for music lovers · <b>JellyBeat v6.3</b></sub>
 </div>

@@ -7,21 +7,21 @@ uniform float2 lensHalfSize;
 uniform float cornerRadius;
 uniform float glassAmount;
 uniform float magnification;
-uniform float dockPinchPx;        // Vertical shrink depth of the dock inside & adjacent to the bubble
+uniform float dockPinchPx;        // Kept for uniform compatibility (0.0 for undeformed straight dock)
 uniform float rimWidth;
 uniform float refractionStrength;
 uniform float dispersionOffset;
 uniform float specularIntensity;
 uniform float borderWidth;
-uniform float debugSampleCoords;  // > 0.5 visualizes sample coords & pinched dock boundary
+uniform float debugSampleCoords;  // > 0.5 visualizes normalized sample coords inside the lens
 
-// Signed distance to a rounded rectangle (capsule when r == b.y)
+// Signed distance to a rounded rectangle (full capsule when r == b.y)
 float sdRoundedBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + float2(r);
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Safe outward normal via central finite differences with epsilon guard
+// Safe outward normal via central finite differences
 float2 sdNormal(float2 p, float2 b, float r) {
     float eps = 1.0;
     float dx = sdRoundedBox(p + float2(eps, 0.0), b, r) - sdRoundedBox(p - float2(eps, 0.0), b, r);
@@ -29,50 +29,16 @@ float2 sdNormal(float2 p, float2 b, float r) {
     return normalize(float2(dx, dy) + float2(1e-5, 1e-5));
 }
 
-// Flat-plateau trapezoidal pinch profile (───╲_________╱───):
-// - 1.0 (completely straight horizontal line) across |x - cx| <= 0.56 * bubbleHalfW
-// - Smoothly ramps from 1.0 -> 0.0 between 0.56 * bubbleHalfW and 1.24 * bubbleHalfW (extending
-//   outside the bubble shoulders so the outside dock edge connects continuously into the straight line!)
-float pinchPlateau(float x, float bubbleCenterX, float bubbleHalfW) {
-    float dx = abs(x - bubbleCenterX);
-    float flatEnd = bubbleHalfW * 0.62;
-    float rampEnd = bubbleHalfW * 1.08;
-    return 1.0 - smoothstep(flatEnd, max(rampEnd, flatEnd + 1.0), dx);
-}
-
-float sdPinchedDock(
-    float2 pt,
-    float2 dockCenter,
-    float2 dockHalfSize,
-    float dockR,
-    float2 bubbleCenter,
-    float2 bubbleHalfSize,
-    float pinchPx,
-    float glassAmt
-) {
-    float pFactor = pinchPlateau(pt.x, bubbleCenter.x, bubbleHalfSize.x);
-    float localHalfH = max(dockHalfSize.y - pinchPx * pFactor * glassAmt, 8.0);
-    return sdRoundedBox(pt - dockCenter, float2(dockHalfSize.x, localHalfH), min(dockR, localHalfH));
-}
-
-half4 sampleMagnifiedInterior(
-    float2 samplePt,
-    float2 dockCenter,
-    float2 dockHalfSize,
-    float dockR,
-    float2 bubbleCenter,
-    float2 bubbleHalfSize,
-    float pinchPx,
-    float glassAmt
-) {
-    float pFactor = pinchPlateau(samplePt.x, bubbleCenter.x, bubbleHalfSize.x);
-    float localHalfH = max(dockHalfSize.y - pinchPx * pFactor * glassAmt, 8.0);
-    float minX = dockCenter.x - dockHalfSize.x + 1.5;
-    float maxX = dockCenter.x + dockHalfSize.x - 1.5;
-    float minY = dockCenter.y - localHalfH + 1.5;
-    float maxY = dockCenter.y + localHalfH - 1.5;
-    float2 safePt = float2(clamp(samplePt.x, minX, maxX), clamp(samplePt.y, minY, maxY));
-    return content.eval(safePt);
+// Safely sample the combined host layer (dock + clipped live unblurred backdrop in the bleed halo).
+half4 sampleScene(float2 pt) {
+    float2 clampedPt = clamp(pt, float2(1.0), max(resolution - float2(1.0), float2(1.0)));
+    half4 c = content.eval(clampedPt);
+    if (c.a < half(0.98)) {
+        half fallbackA = half(0.38);
+        half4 fallback = half4(0.03 * fallbackA, 0.03 * fallbackA, 0.035 * fallbackA, fallbackA);
+        c = c + fallback * (half(1.0) - c.a);
+    }
+    return c;
 }
 
 half4 main(float2 coord) {
@@ -81,114 +47,133 @@ half4 main(float2 coord) {
         return orig;
     }
 
-    // 1. Lens capsule SDF (allowed to extend beyond top, bottom, left, and right dock ends
-    //    within the padded RenderNode bounds!)
+    // 1. Evaluate dock capsule mask so outside the lens only the dock itself is visible
+    //    (the live backdrop drawn in the bleed halo stays 100% invisible outside the lens).
+    float2 dockCenter = 0.5 * (dockBounds.xy + dockBounds.zw);
+    float2 dockHalfSize = 0.5 * (dockBounds.zw - dockBounds.xy);
+    float dockR = min(dockCornerRadius, dockHalfSize.y);
+    float dDock = sdRoundedBox(coord - dockCenter, dockHalfSize, dockR);
+    float dockMask = 1.0 - smoothstep(-0.85, 0.85, dDock);
+    half4 origDockOnly = orig * half(dockMask);
+
+    // 2. Lens capsule SDF (extends cleanly above/below/past dock ends within the bleed halo)
     float2 p = coord - lensCenter;
     float r = min(cornerRadius, min(lensHalfSize.x, lensHalfSize.y));
     float d = sdRoundedBox(p, lensHalfSize, r);
 
     float aa = 0.85;
+    float shadowRange = 6.0;
+    if (d > shadowRange) {
+        return origDockOnly;
+    }
+
+    // Soft subtle elevation shadow cast by the glass bubble onto the dock immediately around it
     if (d > borderWidth + aa) {
-        return orig;
+        float shadowBand = (1.0 - smoothstep(0.0, shadowRange, d)) * dockMask;
+        origDockOnly.rgb *= half(1.0 - shadowBand * 0.18 * glassAmount);
+        return origDockOnly;
     }
 
     float insideMask = 1.0 - smoothstep(-aa, aa, d);
     float strictInside = 1.0 - smoothstep(-1.0, 0.0, d);
 
-    float rimW = max(rimWidth, 1.0);
-    float rimMask = smoothstep(-rimW, 0.0, d) * strictInside;
-    float rimCurve = rimMask * rimMask * (3.0 - 2.0 * rimMask);
-    float rimSteep = rimCurve * rimCurve;
-
+    // 3. Thick liquid-glass meniscus bevel profile
+    float rimW = max(rimWidth, 2.0);
+    float edge = clamp(1.0 + d / rimW, 0.0, 1.0) * strictInside; // 0 in center -> 1 at outer rim
+    float rimSmooth = edge * edge * (3.0 - 2.0 * edge);
+    float domeSlope = edge / sqrt(max(1.0 - edge * edge * 0.86, 0.14));
+    float slopeNorm = clamp(domeSlope / 2.67, 0.0, 1.0);
     float2 n = sdNormal(p, lensHalfSize, r);
 
-    // 3. Evaluate pinched dock boundary directly at `coord` using the exact same plateau profile
-    //    drawn on the outside dock Path:
-    //    - 100% straight horizontal line inside the bubble (zero oval curvature!)
-    //    - Zero discontinuity where the line crosses the bubble rim into the outside dock ramp!
-    float2 dockCenter = 0.5 * (dockBounds.xy + dockBounds.zw);
-    float2 dockHalfSize = 0.5 * (dockBounds.zw - dockBounds.xy);
-    float dockR = min(dockCornerRadius, dockHalfSize.y);
+    // 4. Dual-axis liquid glass refraction:
+    //    - Top/bottom (`pinchX` -> 1): continuous pinched-in dock curvature (`───╲_______╱───`),
+    //      tapered smoothly to 0 right at `xMeet` where the bubble intersects the dock edge.
+    //    - Left/right rounded corners: convex inward droplet lens bend (`-n.x * refractX` plus
+    //      subtle 2D corner warp inside the icon zone) so icons passing through the bubble's
+    //      curved corners bulge, wrap along the glass arc, and stay strictly inside the filled
+    //      accent-colored region!
+    float circleDelta = sqrt(max(r * r - dockHalfSize.y * dockHalfSize.y, 0.0));
+    float xMeet = max(lensHalfSize.x - r, 0.0) + circleDelta;
+    float flatEnd = max(lensHalfSize.x - r * 0.92, 0.0);
+    float pinchX = 1.0 - smoothstep(flatEnd, max(xMeet, flatEnd + 1.0), abs(p.x));
 
-    float dDockAtCoord = sdPinchedDock(
-        coord,
-        dockCenter,
-        dockHalfSize,
-        dockR,
-        lensCenter,
-        lensHalfSize,
-        dockPinchPx,
-        glassAmount
+    float effMagX = mix(1.0, max(magnification, 1.0), glassAmount);
+    float effMagY = mix(1.0, 1.0 + (max(magnification, 1.0) - 1.0) * 0.22, glassAmount * pinchX);
+
+    // Inward convex bend horizontally stretches & curves icons along the rounded glass corners;
+    // when the bubble overhangs the dock's outer left/right endcap, smoothly transition so the
+    // dock's rounded end stays inset inside the bubble with a uniform gap matching top & bottom!
+    float distFromDockEndX = min(coord.x - dockBounds.x, dockBounds.z - coord.x);
+    float endCapOverhang = 1.0 - smoothstep(-2.0, max(rimW * 1.1, 16.0), distFromDockEndX);
+
+    float refractXMag = (rimSmooth * 0.35 + slopeNorm * 0.65) * (refractionStrength * 0.82) * glassAmount;
+    float refractXDir = mix(-1.0, 0.45, endCapOverhang);
+    // Outward vertical pinch on top/bottom cap keeps the dock edge continuously pinched inward
+    float refractY = (rimSmooth * 0.45 + slopeNorm * 0.55) * refractionStrength * glassAmount * pinchX;
+    // Gentle 2D corner bend inside the icon/label vertical band (0 at dock top/bottom edges!)
+    float iconZoneY = 1.0 - smoothstep(dockHalfSize.y * 0.58, dockHalfSize.y * 0.86, abs(p.y));
+    float cornerWarpY = -n.y * refractXMag * 0.52 * (1.0 - pinchX) * iconZoneY * (1.0 - endCapOverhang);
+
+    float2 baseSample = float2(
+        lensCenter.x + p.x / effMagX + n.x * refractXMag * refractXDir,
+        lensCenter.y + p.y / effMagY + n.y * refractY + cornerWarpY
     );
-    float inPinchedDock = 1.0 - smoothstep(-0.85, 0.85, dDockAtCoord);
-
-    // 4. Center magnification (1.18x) + horizontal-only side rim refraction so neighboring
-    //    icons/avatars refract into the left & right rims without curving the straight horizontal line!
-    float effMag = mix(1.0, max(magnification, 1.0), glassAmount);
-    float2 magCoord = lensCenter + p / effMag;
-    float sideRefract = rimCurve * refractionStrength * glassAmount;
-    float2 baseSample = magCoord + float2(n.x * abs(n.x) * sideRefract, 0.0);
 
     if (debugSampleCoords > 0.5) {
-        float2 dockSpan = max(dockBounds.zw - dockBounds.xy, float2(1.0));
-        float2 uv = clamp((baseSample - dockBounds.xy) / dockSpan, float2(0.0), float2(1.0));
-        half pinchedOut = dDockAtCoord > 0.0 ? half(0.85) : half(0.0);
-        half4 dbg = half4(half(uv.x), half(uv.y), pinchedOut, 1.0);
-        return mix(orig, dbg, half(insideMask * glassAmount));
+        float2 uv = clamp(baseSample / max(resolution, float2(1.0)), float2(0.0), float2(1.0));
+        half4 dbg = half4(half(uv.x), half(uv.y), half(pinchX), 1.0);
+        return mix(origDockOnly, dbg, half(insideMask * glassAmount));
     }
 
-    // 5. Chromatic R/G/B dispersion along the curved rims
-    float dirWeight = clamp(0.30 + 0.70 * abs(n.x) + 0.35 * abs(n.y), 0.25, 1.0);
-    float dispPx = rimCurve * dispersionOffset * dirWeight * glassAmount;
-    float2 dispVec = float2(n.x, n.y * 0.35) * dispPx;
+    // 5. Lush 5-tap spectral chromatic dispersion:
+    //    Strong prismatic rainbow fan across the curved side corners where icons wrap into the rim,
+    //    gentler vertically so the pinched horizontal dock edge stays crisp and luminous.
+    float dispProfile = rimSmooth * 0.40 + slopeNorm * 0.60;
+    float dispScale = dispProfile * dispersionOffset * glassAmount;
+    float2 dispVec = float2(n.x * 1.25, n.y * 0.45 * pinchX + n.y * 0.65 * (1.0 - pinchX) * iconZoneY) * dispScale;
 
-    half4 colR = sampleMagnifiedInterior(baseSample - dispVec, dockCenter, dockHalfSize, dockR, lensCenter, lensHalfSize, dockPinchPx, glassAmount);
-    half4 colG = sampleMagnifiedInterior(baseSample, dockCenter, dockHalfSize, dockR, lensCenter, lensHalfSize, dockPinchPx, glassAmount);
-    half4 colB = sampleMagnifiedInterior(baseSample + dispVec, dockCenter, dockHalfSize, dockR, lensCenter, lensHalfSize, dockPinchPx, glassAmount);
+    half4 sR2 = sampleScene(baseSample - dispVec * 1.25);
+    half4 sR1 = sampleScene(baseSample - dispVec * 0.60);
+    half4 sG0 = sampleScene(baseSample);
+    half4 sB1 = sampleScene(baseSample + dispVec * 0.60);
+    half4 sB2 = sampleScene(baseSample + dispVec * 1.25);
 
-    half4 dockInterior = half4(colR.r, colG.g, colB.b, max(colG.a, max(colR.a, colB.a)));
+    half rCh = sR2.r * half(0.50) + sR1.r * half(0.50);
+    half gCh = sR1.g * half(0.30) + sG0.g * half(0.40) + sB1.g * half(0.30);
+    half bCh = sB1.b * half(0.50) + sB2.b * half(0.50);
+    half aCh = max(sG0.a, max(max(sR2.a, sB2.a), max(sR1.a, sB1.a)));
+    half4 refracted = half4(rCh, gCh, bCh, aCh);
 
-    // Crisp straight 1dp inner highlight along the pinched dock top & bottom line (matches outside rim!)
-    float pinchedEdgeLine = 1.0 - smoothstep(0.0, max(borderWidth * 1.35, 1.1), abs(dDockAtCoord));
-    float isTopEdge = step(coord.y, dockCenter.y);
-    float edgeHighlightAlpha = mix(0.07, 0.22, isTopEdge) * pinchedEdgeLine * glassAmount;
-    dockInterior.rgb += half3(edgeHighlightAlpha) * dockInterior.a;
-    dockInterior.rgb += half3(0.025 * glassAmount * strictInside) * dockInterior.a;
+    // 6. Crystal-clear glass optics + tight glossy top/bottom rim speculars
+    float centerClarity = 0.018 * glassAmount * strictInside;
+    refracted.rgb += half3(centerClarity) * refracted.a;
 
-    // Premultiplied deep clear dark-glass void in the top/bottom pinched crescents above/below the straight line
-    half voidAlpha = half(0.72);
-    half4 voidGlass = half4(0.020 * voidAlpha, 0.020 * voidAlpha, 0.026 * voidAlpha, voidAlpha);
-
-    half4 refracted = mix(voidGlass, dockInterior, half(inPinchedDock));
-
-    // 6. Total-Internal-Reflection (TIR) thin prismatic rainbow arc hugging the outermost
-    //    curved caps & overhanging endcap crescents of the bubble
-    float overhangMask = 1.0 - inPinchedDock;
-    float capWeight = clamp(abs(n.y) * abs(n.y) + 0.45 * abs(n.x) * abs(n.x) * overhangMask, 0.0, 1.0);
-    float outerBand = smoothstep(-3.8, -0.6, d) * (1.0 - smoothstep(-1.0, 0.2, d));
-    float innerBand = smoothstep(-5.8, -2.2, d) * (1.0 - smoothstep(-2.4, -0.6, d));
-    half3 tirPrism =
-        half3(0.08, 0.80, 0.70) * half(outerBand * capWeight * 0.36 * specularIntensity * glassAmount) +
-        half3(0.64, 0.54, 0.16) * half(innerBand * capWeight * 0.26 * specularIntensity * glassAmount) +
-        half3(0.22, 0.36, 0.90) * half(innerBand * abs(n.x) * 0.24 * specularIntensity * glassAmount);
-    refracted.rgb += tirPrism;
-
-    // 7. Smooth glass specular glints along the top & side rims
-    float topArc = smoothstep(-0.25, -0.90, n.y) * rimSteep * (1.0 - outerBand * 0.5);
+    float tightLip = smoothstep(0.76, 0.96, edge) * (1.0 - smoothstep(0.96, 1.02, edge));
+    float topArc = smoothstep(-0.15, -0.88, n.y);
+    float bottomArc = smoothstep(0.20, 0.90, n.y);
     float ax = abs(n.x);
-    float sideGlint = (ax * ax * ax) * rimSteep * 0.18;
-    refracted.rgb += half3((topArc * 0.34 + sideGlint) * specularIntensity * glassAmount);
+    float sideGlint = ax * ax * ax * ax;
 
-    // Ensure strict premultiplied alpha validity (rgb <= a <= 1.0)
+    float specularLight = (
+        tightLip * (topArc * 0.36 + bottomArc * 0.18 + sideGlint * 0.12)
+    ) * specularIntensity * glassAmount;
+
+    refracted.rgb += half3(specularLight) * refracted.a;
+
+    // Subtle dark internal edge depth right at the extreme lip
+    float innerLipShade = smoothstep(0.90, 1.0, edge) * (0.12 + 0.10 * ax) * glassAmount;
+    refracted.rgb *= half(1.0 - innerLipShade);
+
+    // Strict premultiplied alpha validity (rgb <= a <= 1.0)
     refracted.rgb = clamp(refracted.rgb, half3(0.0), half3(1.0));
     refracted.a = clamp(max(refracted.a, max(refracted.r, max(refracted.g, refracted.b))), half(0.0), half(1.0));
 
-    half4 result = mix(orig, refracted, half(insideMask * glassAmount));
+    half4 result = mix(origDockOnly, refracted, half(insideMask * glassAmount));
 
-    // 8. Crisp thin dark 1dp glass outline all around the bubble capsule
-    float outlineMask = (1.0 - smoothstep(0.0, max(borderWidth, 0.6), abs(d))) * glassAmount;
-    half outlineA = half(outlineMask * 0.74);
-    half4 darkRim = half4(0.03 * outlineA, 0.03 * outlineA, 0.04 * outlineA, outlineA);
+    // 7. Ultra-crisp thin dark glass outer hairline
+    float outlineMask = (1.0 - smoothstep(0.0, max(borderWidth, 0.60), abs(d))) * glassAmount;
+    half outlineA = half(outlineMask * 0.64);
+    half4 darkRim = half4(0.02 * outlineA, 0.02 * outlineA, 0.03 * outlineA, outlineA);
     result = mix(result, darkRim, outlineA);
 
     return result;
