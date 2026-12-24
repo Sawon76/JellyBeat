@@ -144,6 +144,7 @@ class PreferencesRepository(private val context: Context) {
         val LISTEN_TOGETHER_ROOM_KEY = stringPreferencesKey("listen_together_room_key")
         val LISTEN_TOGETHER_IS_OWNER = booleanPreferencesKey("listen_together_is_owner")
         val LISTEN_TOGETHER_EXPIRES_AT = longPreferencesKey("listen_together_expires_at")
+        val LISTEN_TOGETHER_SHARE_PLAYLISTS = booleanPreferencesKey("listen_together_share_playlists")
     }
 
     val settings: Flow<UserSettings> = context.shadeDataStore.data.map { prefs ->
@@ -314,6 +315,17 @@ class PreferencesRepository(private val context: Context) {
             it.remove(Keys.LISTEN_TOGETHER_ROOM_KEY)
             it.remove(Keys.LISTEN_TOGETHER_IS_OWNER)
             it.remove(Keys.LISTEN_TOGETHER_EXPIRES_AT)
+        }
+    }
+
+    suspend fun getSharePlaylistsWithPartner(): Boolean {
+        val prefs = context.shadeDataStore.data.first()
+        return prefs[Keys.LISTEN_TOGETHER_SHARE_PLAYLISTS] ?: true
+    }
+
+    suspend fun setSharePlaylistsWithPartner(enabled: Boolean) {
+        context.shadeDataStore.edit {
+            it[Keys.LISTEN_TOGETHER_SHARE_PLAYLISTS] = enabled
         }
     }
 

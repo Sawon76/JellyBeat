@@ -227,6 +227,16 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     fun setListenTogetherSyncPaused(paused: Boolean) =
         listenTogetherManager.setSyncPaused(paused)
 
+    fun setListenTogetherSharePlaylists(enabled: Boolean) =
+        listenTogetherManager.setSharePlaylistsEnabled(enabled)
+
+    fun savePartnerPlaylist(playlist: com.example.audio.SharedPartnerPlaylist, partnerName: String) {
+        if (playlist.tracks.isEmpty()) return
+        val fromLabel = partnerName.trim().ifBlank { "Partner" }
+        val desc = playlist.description.ifBlank { "Shared by $fromLabel via Listen Together" }
+        saveImportedPlaylist(playlist.name, desc, playlist.tracks)
+    }
+
     fun clearListenTogetherMessages() =
         listenTogetherManager.clearErrorsAndNotices()
 

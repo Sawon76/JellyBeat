@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.example.data.local.PreferencesRepository
+import com.example.data.local.ShadeDatabase
+import com.example.data.local.toTrack
 import com.example.model.Track
 import com.example.model.TrackSource
 import com.google.firebase.FirebaseApp
@@ -24,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -41,6 +44,15 @@ enum class ListenTogetherDuration(val label: String, val durationMs: Long) {
 }
 
 @Immutable
+data class SharedPartnerPlaylist(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val tracks: List<Track> = emptyList(),
+    val updatedAt: Long = 0L
+)
+
+@Immutable
 data class ListenTogetherUiState(
     val isPaired: Boolean = false,
     val isOwner: Boolean = false,
@@ -51,6 +63,8 @@ data class ListenTogetherUiState(
     val partnerOnline: Boolean = false,
     val partnerName: String = "",
     val isSyncPaused: Boolean = false,
+    val sharePlaylistsEnabled: Boolean = true,
+    val partnerPlaylists: List<SharedPartnerPlaylist> = emptyList(),
     val isConnected: Boolean = false,
     val isBusy: Boolean = false,
     val statusNotice: String? = null,
@@ -82,6 +96,7 @@ class ListenTogetherManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = PreferencesRepository(appContext)
+    private val dao = ShadeDatabase.getInstance(appContext).shadeDao()
     private val engine = ShadeAudioEngine.getInstance(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val rng = SecureRandom()
@@ -112,11 +127,13 @@ class ListenTogetherManager private constructor(context: Context) {
     private var playbackListener: ValueEventListener? = null
     private var presenceListener: ValueEventListener? = null
     private var profilesListener: ValueEventListener? = null
+    private var sharedPlaylistsListener: ValueEventListener? = null
     private var connectedListener: ValueEventListener? = null
     private var offsetListener: ValueEventListener? = null
 
     private var driftJob: Job? = null
     private var countdownJob: Job? = null
+    private var playlistSyncJob: Job? = null
     private var restoreAttempted = false
 
     private fun serverNowMs(): Long = System.currentTimeMillis() + serverTimeOffsetMs
@@ -255,6 +272,23 @@ class ListenTogetherManager private constructor(context: Context) {
             val remote = lastRemotePlayback
             if (remote != null && remote.songId.isNotBlank() && !engine.isLocallyInterrupted()) {
                 applyRemotePlayback(remote, forceApply = true)
+            }
+        }
+    }
+
+    fun setSharePlaylistsEnabled(enabled: Boolean) {
+        scope.launch {
+            prefs.setSharePlaylistsWithPartner(enabled)
+            _state.update { it.copy(sharePlaylistsEnabled = enabled) }
+            val roomRef = activeRoomRef
+            val uid = myUid
+            if (!_state.value.isPaired || roomRef == null || uid.isBlank()) return@launch
+            if (enabled) {
+                startLocalPlaylistSync(roomRef, uid)
+            } else {
+                playlistSyncJob?.cancel()
+                playlistSyncJob = null
+                runCatching { roomRef.child("sharedPlaylists").child(uid).removeValue() }
             }
         }
     }
@@ -447,6 +481,7 @@ class ListenTogetherManager private constructor(context: Context) {
             if (roomRef != null && uid.isNotBlank()) {
                 runCatching {
                     roomRef.child("presence").child(uid).setValue(false)
+                    roomRef.child("sharedPlaylists").child(uid).removeValue()
                 }
             }
             teardownSession(
@@ -610,12 +645,18 @@ class ListenTogetherManager private constructor(context: Context) {
         )
 
         // Publish our display name from onboarding/settings to /rooms/{key}/profiles/{myUid}
+        // and auto-sync local playlists if enabled
         scope.launch {
             val myName = runCatching { prefs.settings.first().userName.trim() }
                 .getOrDefault("")
                 .take(64)
             if (myUid.isNotBlank()) {
                 roomRef.child("profiles").child(myUid).setValue(myName)
+            }
+            val shareEnabled = runCatching { prefs.getSharePlaylistsWithPartner() }.getOrDefault(true)
+            _state.update { it.copy(sharePlaylistsEnabled = shareEnabled) }
+            if (shareEnabled && myUid.isNotBlank()) {
+                startLocalPlaylistSync(roomRef, myUid)
             }
         }
 
@@ -673,6 +714,9 @@ class ListenTogetherManager private constructor(context: Context) {
                         val online = prSnap.getValue(Boolean::class.java) == true
                         _state.update { it.copy(partnerOnline = online) }
                     }
+                    roomRef.child("sharedPlaylists").child(partnerUid).get().addOnSuccessListener { plSnap ->
+                        _state.update { it.copy(partnerPlaylists = parsePartnerPlaylists(plSnap)) }
+                    }
                 }
             }
 
@@ -721,6 +765,23 @@ class ListenTogetherManager private constructor(context: Context) {
         }
         profilesListener = pfListener
         roomRef.child("profiles").addValueEventListener(pfListener)
+
+        // 3c. Shared playlists listener (automatically shows partner's playlists in real time)
+        val spListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val partnerUid = if (_state.value.isOwner) guestUid else ownerUid
+                val playlists = if (partnerUid.isNotBlank()) {
+                    parsePartnerPlaylists(snapshot.child(partnerUid))
+                } else {
+                    emptyList()
+                }
+                _state.update { it.copy(partnerPlaylists = playlists) }
+            }
+
+            override fun onCancelled(error: DatabaseError) = Unit
+        }
+        sharedPlaylistsListener = spListener
+        roomRef.child("sharedPlaylists").addValueEventListener(spListener)
 
         // 4. Playback listener
         val pbListener = object : ValueEventListener {
@@ -908,6 +969,8 @@ class ListenTogetherManager private constructor(context: Context) {
         driftJob = null
         countdownJob?.cancel()
         countdownJob = null
+        playlistSyncJob?.cancel()
+        playlistSyncJob = null
 
         engine.setListenTogetherBridge(null)
         runCatching { detachRoomListeners(FirebaseDatabase.getInstance()) }
@@ -935,6 +998,7 @@ class ListenTogetherManager private constructor(context: Context) {
             playbackListener?.let { ref.child("playback").removeEventListener(it) }
             presenceListener?.let { ref.child("presence").removeEventListener(it) }
             profilesListener?.let { ref.child("profiles").removeEventListener(it) }
+            sharedPlaylistsListener?.let { ref.child("sharedPlaylists").removeEventListener(it) }
         }
         connectedListener?.let { db.getReference(".info/connected").removeEventListener(it) }
         offsetListener?.let { db.getReference(".info/serverTimeOffset").removeEventListener(it) }
@@ -942,6 +1006,7 @@ class ListenTogetherManager private constructor(context: Context) {
         playbackListener = null
         presenceListener = null
         profilesListener = null
+        sharedPlaylistsListener = null
         connectedListener = null
         offsetListener = null
     }
@@ -952,6 +1017,98 @@ class ListenTogetherManager private constructor(context: Context) {
                 FirebaseDatabase.getInstance().goOffline()
             }
         }
+    }
+
+    private fun startLocalPlaylistSync(roomRef: DatabaseReference, uid: String) {
+        playlistSyncJob?.cancel()
+        playlistSyncJob = scope.launch(Dispatchers.IO) {
+            combine(
+                dao.observePlaylists(),
+                dao.observeAllPlaylistTracks()
+            ) { playlists, allTracks ->
+                val byPlaylistId = allTracks.groupBy { it.playlistId }
+                val payload = LinkedHashMap<String, Any>()
+                for (pl in playlists.take(MAX_SHARED_PLAYLISTS)) {
+                    val tracks = byPlaylistId[pl.id]
+                        .orEmpty()
+                        .map { it.toTrack() }
+                        .filter { it.source == TrackSource.MUSIC_CATALOG && it.youtubeVideoId().isNotBlank() }
+                        .take(MAX_TRACKS_PER_SHARED_PLAYLIST)
+                    if (tracks.isEmpty()) continue
+                    val tracksMap = LinkedHashMap<String, Any>()
+                    tracks.forEachIndexed { idx, t ->
+                        tracksMap[idx.toString()] = mapOf(
+                            "songId" to t.youtubeVideoId().take(64),
+                            "title" to t.title.take(240),
+                            "artist" to t.artist.take(240),
+                            "artworkUrl" to t.artworkUrl.take(1024),
+                            "durationMs" to t.durationMs.coerceIn(0L, 86_400_000L)
+                        )
+                    }
+                    payload["pl_${pl.id}"] = mapOf(
+                        "name" to pl.name.trim().ifBlank { "Playlist" }.take(100),
+                        "description" to pl.description.trim().take(240),
+                        "updatedAt" to pl.createdAt,
+                        "tracks" to tracksMap
+                    )
+                }
+                payload
+            }.collect { payload ->
+                if (!_state.value.isPaired || !_state.value.sharePlaylistsEnabled) return@collect
+                delay(500L) // Light debounce for rapid edits
+                runCatching {
+                    val target = roomRef.child("sharedPlaylists").child(uid)
+                    if (payload.isEmpty()) {
+                        target.removeValue()
+                    } else {
+                        target.setValue(payload)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parsePartnerPlaylists(partnerNode: DataSnapshot): List<SharedPartnerPlaylist> {
+        if (!partnerNode.exists()) return emptyList()
+        val result = mutableListOf<SharedPartnerPlaylist>()
+        for (plSnap in partnerNode.children) {
+            val id = plSnap.key.orEmpty()
+            val name = plSnap.child("name").getValue(String::class.java)?.trim().orEmpty()
+            if (id.isBlank() || name.isBlank()) continue
+            val desc = plSnap.child("description").getValue(String::class.java)?.trim().orEmpty()
+            val updatedAt = plSnap.child("updatedAt").getValue(Long::class.java) ?: 0L
+            val tracks = mutableListOf<Track>()
+            val trackNodes = plSnap.child("tracks").children
+                .sortedBy { it.key?.toIntOrNull() ?: Int.MAX_VALUE }
+            for (tSnap in trackNodes) {
+                val songId = tSnap.child("songId").getValue(String::class.java)?.trim().orEmpty()
+                val title = tSnap.child("title").getValue(String::class.java)?.trim().orEmpty()
+                if (songId.isBlank() || title.isBlank()) continue
+                tracks.add(
+                    Track(
+                        id = "yt_$songId",
+                        title = title,
+                        artist = tSnap.child("artist").getValue(String::class.java)?.trim().orEmpty().ifBlank { "Unknown Artist" },
+                        artworkUrl = tSnap.child("artworkUrl").getValue(String::class.java)?.trim().orEmpty(),
+                        pipedVideoId = songId,
+                        durationMs = tSnap.child("durationMs").getValue(Long::class.java) ?: 0L,
+                        source = TrackSource.MUSIC_CATALOG
+                    )
+                )
+            }
+            if (tracks.isNotEmpty()) {
+                result.add(
+                    SharedPartnerPlaylist(
+                        id = id,
+                        name = name,
+                        description = desc,
+                        tracks = tracks,
+                        updatedAt = updatedAt
+                    )
+                )
+            }
+        }
+        return result.sortedByDescending { it.updatedAt }
     }
 
     private fun parseRemotePlayback(snapshot: DataSnapshot): RemotePlaybackState? {
@@ -1073,6 +1230,8 @@ class ListenTogetherManager private constructor(context: Context) {
         private const val KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // No 0/O, 1/I
         private const val DRIFT_CHECK_INTERVAL_MS = 4_000L
         private const val DRIFT_THRESHOLD_MS = 1_500L
+        private const val MAX_SHARED_PLAYLISTS = 20
+        private const val MAX_TRACKS_PER_SHARED_PLAYLIST = 100
 
         @Volatile
         private var instance: ListenTogetherManager? = null

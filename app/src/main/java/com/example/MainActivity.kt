@@ -1182,6 +1182,15 @@ fun ShadeTubeApp(
                     onLeaveRoom = viewModel::leaveListenTogetherRoom,
                     onRevokeRoom = viewModel::revokeListenTogetherRoom,
                     onToggleSyncPaused = viewModel::setListenTogetherSyncPaused,
+                    onToggleSharePlaylists = viewModel::setListenTogetherSharePlaylists,
+                    onPlayPartnerPlaylist = { playlist ->
+                        playlist.tracks.firstOrNull()?.let { first ->
+                            viewModel.playTrack(first, playlist.tracks)
+                        }
+                    },
+                    onSavePartnerPlaylist = { playlist ->
+                        viewModel.savePartnerPlaylist(playlist, listenTogetherState.partnerName)
+                    },
                     onClearMessages = viewModel::clearListenTogetherMessages,
                     onDismiss = { showListenTogetherSheet = false }
                 )

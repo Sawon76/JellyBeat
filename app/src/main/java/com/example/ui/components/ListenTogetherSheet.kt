@@ -20,14 +20,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -64,11 +70,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.audio.ListenTogetherDuration
 import com.example.audio.ListenTogetherManager
 import com.example.audio.ListenTogetherUiState
+import com.example.audio.SharedPartnerPlaylist
 import com.example.ui.theme.LocalShadeTokens
 import com.example.ui.theme.SquircleShape
 import kotlinx.coroutines.delay
@@ -88,6 +97,9 @@ fun ListenTogetherSheet(
     onLeaveRoom: () -> Unit,
     onRevokeRoom: () -> Unit,
     onToggleSyncPaused: (Boolean) -> Unit,
+    onToggleSharePlaylists: (Boolean) -> Unit = {},
+    onPlayPartnerPlaylist: (SharedPartnerPlaylist) -> Unit = {},
+    onSavePartnerPlaylist: (SharedPartnerPlaylist) -> Unit = {},
     onClearMessages: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -100,6 +112,8 @@ fun ListenTogetherSheet(
     var joinKeyInput by remember { mutableStateOf("") }
     var copiedFeedback by remember { mutableStateOf(false) }
     var confirmRevoke by remember { mutableStateOf(false) }
+    var savedPlaylistIds by remember { mutableStateOf(setOf<String>()) }
+    var expandedPlaylistId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(copiedFeedback) {
         if (copiedFeedback) {
@@ -592,38 +606,301 @@ fun ListenTogetherSheet(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Pause Partner Sharing toggle (available to both owner and guest)
+                // Pause Partner Sharing + Share My Playlists toggles (both sides)
                 Surface(
                     shape = SquircleShape(18.dp),
                     color = cardBg,
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleSyncPaused(!state.isSyncPaused) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Pause Partner Sharing",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.fgPrimary
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Stay connected without syncing music playback",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.fgSecondary
+                                )
+                            }
+                            LiquidGlassToggle(
+                                checked = state.isSyncPaused,
+                                onCheckedChange = onToggleSyncPaused
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .height(1.dp)
+                                .background(cardBorder)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleSharePlaylists(!state.sharePlaylistsEnabled) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Share My Playlists",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.fgPrimary
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Let $partnerLabel browse and save your playlists automatically",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.fgSecondary
+                                )
+                            }
+                            LiquidGlassToggle(
+                                checked = state.sharePlaylistsEnabled,
+                                onCheckedChange = onToggleSharePlaylists
+                            )
+                        }
+                    }
+                }
+
+                // Partner's Shared Playlists section
+                if (state.partnerJoined) {
+                    Spacer(Modifier.height(16.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleSyncPaused(!state.isSyncPaused) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryMusic,
+                                contentDescription = null,
+                                tint = tokens.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = "Pause Partner Sharing",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                text = "$partnerLabel's Playlists",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = tokens.fgPrimary
                             )
-                            Spacer(Modifier.height(2.dp))
+                        }
+                        if (state.partnerPlaylists.isNotEmpty()) {
                             Text(
-                                text = "Stay connected without syncing music playback",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.fgSecondary
+                                text = "${state.partnerPlaylists.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.fgTertiary
                             )
                         }
-                        LiquidGlassToggle(
-                            checked = state.isSyncPaused,
-                            onCheckedChange = onToggleSyncPaused
-                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    if (state.partnerPlaylists.isEmpty()) {
+                        Surface(
+                            shape = SquircleShape(16.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "No playlists shared by $partnerLabel yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.fgTertiary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            state.partnerPlaylists.forEach { playlist ->
+                                val isSaved = playlist.id in savedPlaylistIds
+                                val isExpanded = expandedPlaylistId == playlist.id
+                                val coverArt = playlist.tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+
+                                Surface(
+                                    shape = SquircleShape(18.dp),
+                                    color = cardBg,
+                                    border = BorderStroke(1.dp, cardBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    expandedPlaylistId = if (isExpanded) null else playlist.id
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(SquircleShape(10.dp))
+                                                    .background(tokens.accent.copy(alpha = 0.16f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (coverArt.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = coverArt,
+                                                        contentDescription = playlist.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.size(44.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.LibraryMusic,
+                                                        contentDescription = null,
+                                                        tint = tokens.accent,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = playlist.name,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = tokens.fgPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${playlist.tracks.size} ${if (playlist.tracks.size == 1) "song" else "songs"}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = tokens.fgSecondary
+                                                )
+                                            }
+
+                                            IconButton(
+                                                onClick = { onPlayPartnerPlaylist(playlist) },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play ${playlist.name}",
+                                                    tint = tokens.fgPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (isSaved) tokens.accent.copy(alpha = 0.18f) else tokens.accent,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable(enabled = !isSaved) {
+                                                        savedPlaylistIds = savedPlaylistIds + playlist.id
+                                                        onSavePartnerPlaylist(playlist)
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isSaved) Icons.Rounded.Check else Icons.Rounded.BookmarkAdd,
+                                                        contentDescription = null,
+                                                        tint = if (isSaved) tokens.accent else tokens.onAccent,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (isSaved) "Saved" else "Save",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = if (isSaved) tokens.accent else tokens.onAccent
+                                                    )
+                                                }
+                                            }
+
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = null,
+                                                tint = tokens.fgTertiary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+
+                                        if (isExpanded) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp)
+                                                    .height(1.dp)
+                                                    .background(cardBorder)
+                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                playlist.tracks.take(8).forEachIndexed { idx, track ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "${idx + 1}.",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = tokens.fgTertiary
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = track.title,
+                                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                                                color = tokens.fgPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = track.artist,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = tokens.fgSecondary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (playlist.tracks.size > 8) {
+                                                    Text(
+                                                        text = "+${playlist.tracks.size - 8} more songs",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = tokens.fgTertiary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
