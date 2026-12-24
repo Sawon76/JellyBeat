@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Recognizable Listen Together icon: two people side-by-side sharing a music note -->
+    <!-- Shared music note floating between/above the two listeners -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M11.6,3.2v4.65c-0.32,-0.17 -0.68,-0.27 -1.07,-0.27 -1.16,0 -2.1,0.88 -2.1,1.97s0.94,1.97 2.1,1.97 2.1,-0.88 2.1,-1.97V5.35h2.15c0.42,0 0.77,-0.34 0.77,-0.77V3.97c0,-0.42 -0.34,-0.77 -0.77,-0.77H11.6z" />
+    <!-- Left person (head + shoulders) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6.8,14.6a2.35,2.35 0 1,0 0,-4.7a2.35,2.35 0 1,0 0,4.7z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M2.2,19.8c0,-2.05 2.06,-3.55 4.6,-3.55s4.6,1.5 4.6,3.55c0,0.55 -0.45,1 -1,1H3.2c-0.55,0 -1,-0.45 -1,-1z" />
+    <!-- Right person (head + shoulders) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M17.2,14.6a2.35,2.35 0 1,0 0,-4.7a2.35,2.35 0 1,0 0,4.7z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.6,19.8c0,-2.05 2.06,-3.55 4.6,-3.55s4.6,1.5 4.6,3.55c0,0.55 -0.45,1 -1,1h-7.2c-0.55,0 -1,-0.45 -1,-1z" />
+</vector>

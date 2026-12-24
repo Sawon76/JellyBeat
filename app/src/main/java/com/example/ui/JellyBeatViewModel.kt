@@ -203,12 +203,32 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private val audioEngine = ShadeAudioEngine.getInstance(application)
+    private val listenTogetherManager = com.example.audio.ListenTogetherManager.getInstance(application)
     private val updateManager = AppUpdateManager(application)
 
     val playback: StateFlow<PlaybackUiState> = audioEngine.state
+    val listenTogether: StateFlow<com.example.audio.ListenTogetherUiState> = listenTogetherManager.state
     val queueState: StateFlow<QueueState> = audioEngine.queueState
     val playbackPositionMs: StateFlow<Long> = audioEngine.positionMs
     val pendingPlaylistPickerTrack: StateFlow<Track?> = audioEngine.pendingPlaylistPickerTrack
+
+    fun createListenTogetherRoom(duration: com.example.audio.ListenTogetherDuration) =
+        listenTogetherManager.createRoom(duration)
+
+    fun joinListenTogetherRoom(key: String) =
+        listenTogetherManager.joinRoom(key)
+
+    fun leaveListenTogetherRoom() =
+        listenTogetherManager.leaveRoom()
+
+    fun revokeListenTogetherRoom() =
+        listenTogetherManager.revokeRoom()
+
+    fun setListenTogetherSyncPaused(paused: Boolean) =
+        listenTogetherManager.setSyncPaused(paused)
+
+    fun clearListenTogetherMessages() =
+        listenTogetherManager.clearErrorsAndNotices()
 
     private val _queueUndoEvent = MutableStateFlow<QueueRemovalUndo?>(null)
     val queueUndoEvent: StateFlow<QueueRemovalUndo?> = _queueUndoEvent.asStateFlow()
@@ -296,6 +316,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     private var activeTrackedFinalized: Boolean = false
 
     init {
+        listenTogetherManager.restoreSavedSessionIfAny()
         viewModelScope.launch {
             settings.collect { s ->
                 repository.updateShortSongRule(s.hideShortSongsEnabled, s.minSongDurationMs)

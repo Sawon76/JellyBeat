@@ -170,6 +170,7 @@ class ShadePlaybackService : MediaLibraryService() {
         super.onCreate()
         engine = ShadeAudioEngine.getInstance(applicationContext)
         prefs = PreferencesRepository(applicationContext)
+        ListenTogetherManager.getInstance(applicationContext).restoreSavedSessionIfAny()
         val dao = ShadeDatabase.getInstance(applicationContext).shadeDao()
         browseTree = AndroidAutoBrowseTree(applicationContext, dao, prefs)
         outputMonitor = AudioOutputMonitor(applicationContext)

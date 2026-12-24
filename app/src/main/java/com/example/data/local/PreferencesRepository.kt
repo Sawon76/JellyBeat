@@ -141,6 +141,9 @@ class PreferencesRepository(private val context: Context) {
         val MIN_SONG_DURATION_MS = longPreferencesKey("min_song_duration_ms")
         val SMART_SLEEP_LAST_MINUTES = intPreferencesKey("smart_sleep_last_minutes")
         val APP_ICON = stringPreferencesKey("app_icon_preset")
+        val LISTEN_TOGETHER_ROOM_KEY = stringPreferencesKey("listen_together_room_key")
+        val LISTEN_TOGETHER_IS_OWNER = booleanPreferencesKey("listen_together_is_owner")
+        val LISTEN_TOGETHER_EXPIRES_AT = longPreferencesKey("listen_together_expires_at")
     }
 
     val settings: Flow<UserSettings> = context.shadeDataStore.data.map { prefs ->
@@ -287,6 +290,31 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSmartSleepLastMinutes(minutes: Int) {
         val snapped = SmartSleepRules.snapMinutes(minutes.toFloat())
         context.shadeDataStore.edit { it[Keys.SMART_SLEEP_LAST_MINUTES] = snapped }
+    }
+
+    suspend fun saveListenTogetherRoom(roomKey: String, isOwner: Boolean, expiresAtMs: Long) {
+        context.shadeDataStore.edit {
+            it[Keys.LISTEN_TOGETHER_ROOM_KEY] = roomKey
+            it[Keys.LISTEN_TOGETHER_IS_OWNER] = isOwner
+            it[Keys.LISTEN_TOGETHER_EXPIRES_AT] = expiresAtMs
+        }
+    }
+
+    suspend fun getSavedListenTogetherRoom(): Triple<String, Boolean, Long>? {
+        val prefs = context.shadeDataStore.data.first()
+        val key = prefs[Keys.LISTEN_TOGETHER_ROOM_KEY]?.trim().orEmpty()
+        if (key.isBlank()) return null
+        val isOwner = prefs[Keys.LISTEN_TOGETHER_IS_OWNER] ?: false
+        val expiresAt = prefs[Keys.LISTEN_TOGETHER_EXPIRES_AT] ?: 0L
+        return Triple(key, isOwner, expiresAt)
+    }
+
+    suspend fun clearListenTogetherRoom() {
+        context.shadeDataStore.edit {
+            it.remove(Keys.LISTEN_TOGETHER_ROOM_KEY)
+            it.remove(Keys.LISTEN_TOGETHER_IS_OWNER)
+            it.remove(Keys.LISTEN_TOGETHER_EXPIRES_AT)
+        }
     }
 
     suspend fun setResumeAfterCalls(enabled: Boolean) {

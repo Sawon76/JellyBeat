@@ -147,6 +147,149 @@ class ShadeAudioEngine private constructor(
     @Volatile
     private var onActiveSessionPlayerChanged: ((Player) -> Unit)? = null
 
+    interface ListenTogetherEngineBridge {
+        fun onUserSelectTrack(track: Track, positionMs: Long, isPlaying: Boolean)
+        fun onUserPlayPause(isPlaying: Boolean, positionMs: Long)
+        fun onUserSeek(positionMs: Long, isPlaying: Boolean)
+        fun onNaturalTrackEnd(finishedTrack: Track, nextCandidate: Track?): Boolean
+        fun onLocalResumeCatchUp(): Boolean
+        fun onRemoteTrackUnavailable(track: Track)
+    }
+
+    @Volatile
+    private var listenTogetherBridge: ListenTogetherEngineBridge? = null
+
+    @Volatile
+    private var isApplyingRemoteSync: Boolean = false
+
+    @Volatile
+    private var wasLocallyInterrupted: Boolean = false
+
+    @Volatile
+    private var pendingRemoteSyncTrackId: String? = null
+
+    @Volatile
+    private var pendingRemoteSyncPositionProvider: (() -> Long)? = null
+
+    @Volatile
+    private var pendingRemoteSyncShouldPlay: Boolean = true
+
+    fun setListenTogetherBridge(bridge: ListenTogetherEngineBridge?) {
+        listenTogetherBridge = bridge
+        if (bridge == null) {
+            pendingRemoteSyncTrackId = null
+            pendingRemoteSyncPositionProvider = null
+            wasLocallyInterrupted = false
+        }
+    }
+
+    fun currentPlaybackPositionMs(): Long {
+        val st = activePlayer.playbackState
+        return if (st == Player.STATE_READY || st == Player.STATE_BUFFERING) {
+            activePlayer.currentPosition.coerceAtLeast(0L)
+        } else {
+            _positionMs.value.coerceAtLeast(0L)
+        }
+    }
+
+    fun isActivePlayerReady(): Boolean = activePlayer.playbackState == Player.STATE_READY
+
+    fun isLocallyInterrupted(): Boolean = wasLocallyInterrupted
+
+    fun applyRemoteTrack(
+        track: Track,
+        targetPositionMsProvider: () -> Long,
+        shouldPlay: Boolean
+    ) {
+        isApplyingRemoteSync = true
+        wasLocallyInterrupted = false
+        try {
+            val current = _state.value.currentTrack
+            val currentVid = current?.youtubeVideoId().orEmpty()
+            val targetVid = track.youtubeVideoId()
+            val sameTrack = current != null && (
+                current.id == track.id ||
+                    (currentVid.isNotBlank() && currentVid == targetVid)
+                )
+            if (sameTrack && activePlayer.playbackState == Player.STATE_READY) {
+                pendingRemoteSyncTrackId = null
+                pendingRemoteSyncPositionProvider = null
+                val targetPos = targetPositionMsProvider().coerceAtLeast(0L)
+                val dur = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+                    ?: track.durationMs
+                val clamped = if (dur > 1_500L) targetPos.coerceIn(0L, dur - 500L) else targetPos
+                activePlayer.seekTo(clamped)
+                _positionMs.value = clamped
+                if (shouldPlay && (!_state.value.isPlaying || !activePlayer.isPlaying)) {
+                    focusStateMachine.onEvent(AudioFocusEvent.UserPlay(System.currentTimeMillis()), focusPolicy)
+                    playOrResumeWithFade()
+                } else if (!shouldPlay && (_state.value.isPlaying || activePlayer.isPlaying)) {
+                    focusStateMachine.onEvent(AudioFocusEvent.UserPause(System.currentTimeMillis()), focusPolicy)
+                    pauseWithFade(durationMs = 120L)
+                }
+                return
+            }
+
+            pendingRemoteSyncTrackId = track.id
+            pendingRemoteSyncPositionProvider = targetPositionMsProvider
+            pendingRemoteSyncShouldPlay = shouldPlay
+            _unplayableTrackIds.update { it - track.id }
+            prefetchedStreams.remove(track.id)
+
+            // If this track already exists in the current queue, jump to it; otherwise play it cleanly
+            val existingIdx = _state.value.queue.indexOfFirst {
+                it.id == track.id || (targetVid.isNotBlank() && it.youtubeVideoId() == targetVid)
+            }
+            if (existingIdx >= 0) {
+                jumpToQueueIndex(existingIdx, allowCrossfade = false, userInitiated = false)
+            } else {
+                playQueue(listOf(track), startIndex = 0, userInitiated = false, sourceLabel = "Listen Together")
+            }
+        } finally {
+            isApplyingRemoteSync = false
+        }
+    }
+
+    fun applyRemotePlayPause(shouldPlay: Boolean, targetPositionMs: Long? = null) {
+        if (_state.value.currentTrack == null) return
+        isApplyingRemoteSync = true
+        wasLocallyInterrupted = false
+        try {
+            if (targetPositionMs != null && activePlayer.playbackState == Player.STATE_READY) {
+                val dur = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                val clamped = if (dur > 1_500L) targetPositionMs.coerceIn(0L, dur - 500L) else targetPositionMs.coerceAtLeast(0L)
+                activePlayer.seekTo(clamped)
+                _positionMs.value = clamped
+            }
+            if (shouldPlay) {
+                if (!_state.value.isPlaying || !activePlayer.isPlaying) {
+                    focusStateMachine.onEvent(AudioFocusEvent.UserPlay(System.currentTimeMillis()), focusPolicy)
+                    playOrResumeWithFade()
+                }
+            } else {
+                if (_state.value.isPlaying || activePlayer.isPlaying || _state.value.isResolving || _state.value.isBuffering) {
+                    focusStateMachine.onEvent(AudioFocusEvent.UserPause(System.currentTimeMillis()), focusPolicy)
+                    pauseWithFade(durationMs = 120L)
+                }
+            }
+        } finally {
+            isApplyingRemoteSync = false
+        }
+    }
+
+    fun applyRemoteSeek(targetPositionMs: Long) {
+        if (_state.value.currentTrack == null) return
+        isApplyingRemoteSync = true
+        try {
+            val dur = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+            val clamped = if (dur > 1_500L) targetPositionMs.coerceIn(0L, dur - 500L) else targetPositionMs.coerceAtLeast(0L)
+            activePlayer.seekTo(clamped)
+            _positionMs.value = clamped
+        } finally {
+            isApplyingRemoteSync = false
+        }
+    }
+
     @Volatile
     private var hideShortSongsEnabled: Boolean = true
 
@@ -253,9 +396,18 @@ class ShadeAudioEngine private constructor(
             AudioFocusAction.DUCK_VOLUME -> animateDuckMultiplier(targetDuck = 0.25f, durationMs = 220L)
             AudioFocusAction.RESTORE_VOLUME -> animateDuckMultiplier(targetDuck = 1.0f, durationMs = 360L)
             AudioFocusAction.PAUSE_FOR_USER -> pauseWithFade(durationMs = 220L)
-            AudioFocusAction.PAUSE_FOR_FOCUS_OR_NOISY -> pauseBothDecksForFocusOrNoisy()
+            AudioFocusAction.PAUSE_FOR_FOCUS_OR_NOISY -> {
+                wasLocallyInterrupted = true
+                pauseBothDecksForFocusOrNoisy()
+            }
             AudioFocusAction.PLAY_OR_RESUME -> {
                 animateDuckMultiplier(targetDuck = 1.0f, durationMs = 320L)
+                if (wasLocallyInterrupted) {
+                    wasLocallyInterrupted = false
+                    if (listenTogetherBridge?.onLocalResumeCatchUp() == true) {
+                        return
+                    }
+                }
                 if (_state.value.currentTrack != null) {
                     playOrResumeWithFade(fromAutoResume = true)
                 } else {
@@ -1106,7 +1258,30 @@ class ShadeAudioEngine private constructor(
                         if (playedId in _unplayableTrackIds.value) {
                             _unplayableTrackIds.update { it - playedId }
                         }
-                        if (pendingRestoreTrackId == playedId && pendingRestorePositionMs > 1_000L) {
+                        if (pendingRemoteSyncTrackId == playedId) {
+                            val freshTarget = pendingRemoteSyncPositionProvider?.invoke() ?: 0L
+                            val shouldPlayRemote = pendingRemoteSyncShouldPlay
+                            pendingRemoteSyncTrackId = null
+                            pendingRemoteSyncPositionProvider = null
+                            val clampedTarget = if (dur > 1_500L) {
+                                freshTarget.coerceIn(0L, dur - 500L)
+                            } else {
+                                freshTarget.coerceAtLeast(0L)
+                            }
+                            if (clampedTarget > 500L) {
+                                player.seekTo(clampedTarget)
+                                _positionMs.value = clampedTarget
+                            }
+                            if (!shouldPlayRemote) {
+                                isApplyingRemoteSync = true
+                                try {
+                                    player.pause()
+                                    _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                                } finally {
+                                    isApplyingRemoteSync = false
+                                }
+                            }
+                        } else if (pendingRestoreTrackId == playedId && pendingRestorePositionMs > 1_000L) {
                             val targetPos = if (dur > 2_000L) {
                                 pendingRestorePositionMs.coerceIn(0L, dur - 1_500L)
                             } else {
@@ -1829,6 +2004,10 @@ class ShadeAudioEngine private constructor(
             )
         }
         prepareAndPlayTrack(track, resetFailedProviders = true)
+        if (userInitiated && !isApplyingRemoteSync) {
+            wasLocallyInterrupted = false
+            listenTogetherBridge?.onUserSelectTrack(track, 0L, isPlaying = true)
+        }
     }
 
     fun playSingle(track: Track) {
@@ -2125,6 +2304,10 @@ class ShadeAudioEngine private constructor(
             standbyPlayer.playbackState == Player.STATE_READY
         ) {
             beginCrossfadeToStandby(preload, MANUAL_SKIP_CROSSFADE_MS)
+            if (userInitiated && !isApplyingRemoteSync) {
+                wasLocallyInterrupted = false
+                listenTogetherBridge?.onUserSelectTrack(targetTrack, 0L, isPlaying = true)
+            }
             return
         }
 
@@ -2152,6 +2335,10 @@ class ShadeAudioEngine private constructor(
         }
         persistQueueDebounced()
         prepareAndPlayTrack(track, resetFailedProviders = true)
+        if (userInitiated && !isApplyingRemoteSync) {
+            wasLocallyInterrupted = false
+            listenTogetherBridge?.onUserSelectTrack(track, 0L, isPlaying = true)
+        }
     }
 
     private fun clearStandbyPreloadIfIdle() {
@@ -2458,6 +2645,22 @@ class ShadeAudioEngine private constructor(
             }
             if (consecutivePreloadFailures <= MAX_CONSECUTIVE_UNPLAYABLE_SKIPS && remainingUpcoming > 0) {
                 scheduleNextTrackPreload()
+            }
+            return
+        }
+
+        // Active track failed: if this was a remote Listen Together track, notify the UI clearly
+        if (pendingRemoteSyncTrackId == badTrack.id) {
+            pendingRemoteSyncTrackId = null
+            pendingRemoteSyncPositionProvider = null
+            listenTogetherBridge?.onRemoteTrackUnavailable(badTrack)
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    isResolving = false,
+                    errorMessage = "\"${badTrack.title}\" is unavailable on this device."
+                )
             }
             return
         }
@@ -3014,11 +3217,25 @@ class ShadeAudioEngine private constructor(
         val current = _state.value
         if (current.currentTrack == null) return
         if (current.isResolving || current.isBuffering || (current.isPlaying && !isPauseFading)) {
+            wasLocallyInterrupted = false
             focusStateMachine.onEvent(AudioFocusEvent.UserPause(System.currentTimeMillis()), focusPolicy)
             pauseWithFade()
+            if (!isApplyingRemoteSync) {
+                listenTogetherBridge?.onUserPlayPause(isPlaying = false, positionMs = currentPlaybackPositionMs())
+            }
         } else {
+            val resumingAfterLocalInterrupt = wasLocallyInterrupted
+            wasLocallyInterrupted = false
+            if (resumingAfterLocalInterrupt && !isApplyingRemoteSync &&
+                listenTogetherBridge?.onLocalResumeCatchUp() == true
+            ) {
+                return
+            }
             focusStateMachine.onEvent(AudioFocusEvent.UserPlay(System.currentTimeMillis()), focusPolicy)
             playOrResumeWithFade()
+            if (!isApplyingRemoteSync) {
+                listenTogetherBridge?.onUserPlayPause(isPlaying = true, positionMs = currentPlaybackPositionMs())
+            }
         }
     }
 
@@ -3046,6 +3263,9 @@ class ShadeAudioEngine private constructor(
         _positionMs.value = clamped
         onSeekListener?.invoke()
         persistLastPlaybackAsync(force = true)
+        if (!isApplyingRemoteSync) {
+            listenTogetherBridge?.onUserSeek(clamped, _state.value.isPlaying)
+        }
     }
 
     fun fastForward(stepMs: Long = 10_000L) {
@@ -3184,6 +3404,18 @@ class ShadeAudioEngine private constructor(
             focusStateMachine.onEvent(AudioFocusEvent.SleepTimerFired(System.currentTimeMillis()), focusPolicy)
             abandonAudioFocus()
             return
+        }
+
+        val endedTrack = current.currentTrack
+        if (endedTrack != null && listenTogetherBridge != null) {
+            val nextCandidate = when (current.repeatMode) {
+                RepeatMode.ONE -> endedTrack
+                else -> queueManager.peekNextPlayableIndex(userInitiated = false)
+                    ?.let { queueManager.currentState().items.getOrNull(it)?.track }
+            }
+            if (listenTogetherBridge?.onNaturalTrackEnd(endedTrack, nextCandidate) == true) {
+                return
+            }
         }
 
         when (current.repeatMode) {

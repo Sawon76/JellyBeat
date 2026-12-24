@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -97,6 +99,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +112,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.audio.ListenTogetherUiState
 import com.example.audio.PlaybackUiState
 import com.example.audio.QueueState
 import com.example.audio.SmartSleepRules
@@ -191,7 +195,9 @@ fun NowPlayingScreen(
     onBrowseMusic: () -> Unit = onDismiss,
     isDownloaded: Boolean = false,
     downloadProgress: Float? = null,
-    onToggleDownload: (Track) -> Unit = {}
+    onToggleDownload: (Track) -> Unit = {},
+    listenTogetherState: ListenTogetherUiState = ListenTogetherUiState(),
+    onOpenListenTogether: () -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -254,7 +260,9 @@ fun NowPlayingScreen(
                 onBrowseMusic = onBrowseMusic,
                 isDownloaded = isDownloaded,
                 downloadProgress = downloadProgress,
-                onToggleDownload = onToggleDownload
+                onToggleDownload = onToggleDownload,
+                listenTogetherState = listenTogetherState,
+                onOpenListenTogether = onOpenListenTogether
             )
         } else {
             CompactNowPlayingLayout(
@@ -295,7 +303,9 @@ fun NowPlayingScreen(
                 onBrowseMusic = onBrowseMusic,
                 isDownloaded = isDownloaded,
                 downloadProgress = downloadProgress,
-                onToggleDownload = onToggleDownload
+                onToggleDownload = onToggleDownload,
+                listenTogetherState = listenTogetherState,
+                onOpenListenTogether = onOpenListenTogether
             )
         }
     }
@@ -340,7 +350,9 @@ private fun CompactNowPlayingLayout(
     onBrowseMusic: () -> Unit,
     isDownloaded: Boolean,
     downloadProgress: Float?,
-    onToggleDownload: (Track) -> Unit
+    onToggleDownload: (Track) -> Unit,
+    listenTogetherState: ListenTogetherUiState,
+    onOpenListenTogether: () -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { NowPlayingTab.entries.size })
     val pagerScope = rememberCoroutineScope()
@@ -494,7 +506,93 @@ private fun CompactNowPlayingLayout(
                     }
                 }
 
-                Spacer(Modifier.width(38.dp))
+                Box(modifier = Modifier.size(38.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenListenTogether),
+                        shape = CircleShape,
+                        color = if (listenTogetherState.isPaired) {
+                            Color.White.copy(alpha = 0.24f)
+                        } else {
+                            Color.Black.copy(alpha = 0.28f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (listenTogetherState.isPaired) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)
+                        )
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_listen_together),
+                                contentDescription = "Listen Together",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    if (listenTogetherState.isPaired) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (listenTogetherState.partnerOnline) Color(0xFF38D46A) else Color(0xFFFFB74D)
+                                )
+                                .border(1.5.dp, Color(0xFF120B0A), CircleShape)
+                        )
+                    }
+                }
+            }
+
+            if (listenTogetherState.isPaired) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenListenTogether),
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.34f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val partnerLabel = listenTogetherState.partnerName.ifBlank { "Partner" }
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            listenTogetherState.isSyncPaused -> Color(0xFFFFB74D)
+                                            listenTogetherState.partnerOnline -> Color(0xFF38D46A)
+                                            else -> Color(0xFFFFB74D)
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = when {
+                                    listenTogetherState.isSyncPaused -> "Sync Paused · $partnerLabel"
+                                    listenTogetherState.partnerOnline -> "Listening with $partnerLabel"
+                                    listenTogetherState.partnerJoined -> "$partnerLabel · Offline"
+                                    else -> "Listening Together · Waiting"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
             }
 
             // Main Pager Stage: Song (full-bleed) | Lyrics (immersive) | Queue
@@ -852,7 +950,9 @@ private fun TabletNowPlayingLayout(
     onBrowseMusic: () -> Unit,
     isDownloaded: Boolean,
     downloadProgress: Float?,
-    onToggleDownload: (Track) -> Unit
+    onToggleDownload: (Track) -> Unit,
+    listenTogetherState: ListenTogetherUiState,
+    onOpenListenTogether: () -> Unit
 ) {
     val sidePagerState = rememberPagerState(initialPage = 0, pageCount = { TabletSideTab.entries.size })
     val pagerScope = rememberCoroutineScope()

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Mic
@@ -249,6 +250,9 @@ fun ExpressiveTopHeaderBar(
     onHistoryOrRefreshClick: (() -> Unit)? = null,
     onStatsClick: (() -> Unit)? = null,
     onListenIdentifyClick: (() -> Unit)? = null,
+    onListenTogetherClick: (() -> Unit)? = null,
+    isListenTogetherPaired: Boolean = false,
+    isListenTogetherPartnerOnline: Boolean = false,
     onEqualizerClick: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
     showSettingsUpdateBadge: Boolean = false,
@@ -283,7 +287,7 @@ fun ExpressiveTopHeaderBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (onHistoryOrRefreshClick != null) {
                 IconButton(
@@ -309,6 +313,43 @@ fun ExpressiveTopHeaderBar(
                         tint = tokens.fgSecondary,
                         modifier = Modifier.size(21.dp)
                     )
+                }
+            }
+            if (onListenTogetherClick != null) {
+                Box(modifier = Modifier.size(36.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(if (isListenTogetherPaired) tokens.accent.copy(alpha = 0.22f) else tokens.accentTintSoft)
+                            .then(
+                                if (isListenTogetherPaired) {
+                                    Modifier.border(1.5.dp, tokens.accent, CircleShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable(onClick = onListenTogetherClick)
+                            .testTag("header_listen_together_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_listen_together),
+                            contentDescription = "Listen Together",
+                            tint = tokens.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (isListenTogetherPaired) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (isListenTogetherPartnerOnline) Color(0xFF38D46A) else tokens.accent)
+                                .border(1.5.dp, tokens.bgBase, CircleShape)
+                        )
+                    }
                 }
             }
             if (onListenIdentifyClick != null) {
@@ -345,7 +386,6 @@ fun ExpressiveTopHeaderBar(
                 }
             }
             if (onSettingsClick != null) {
-                Spacer(Modifier.width(2.dp))
                 Box(modifier = Modifier.size(36.dp)) {
                     Box(
                         modifier = Modifier
@@ -850,6 +890,10 @@ fun MiniPlayerBar(
     onSkipPrevious: (() -> Unit)? = null,
     onOpenQueue: (() -> Unit)? = null,
     isWideLayout: Boolean = false,
+    isListenTogetherPaired: Boolean = false,
+    isListenTogetherPartnerOnline: Boolean = false,
+    listenTogetherPartnerName: String = "",
+    isListenTogetherSyncPaused: Boolean = false,
     backdropState: LiquidGlassBackdropState? = null,
     spec: DockSpec = DockSpec.Default
 ) {
@@ -895,13 +939,38 @@ fun MiniPlayerBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = track.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.fgSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isListenTogetherPaired) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        isListenTogetherSyncPaused -> tokens.statusWarning
+                                        isListenTogetherPartnerOnline -> Color(0xFF38D46A)
+                                        else -> tokens.accent
+                                    }
+                                )
+                        )
+                    }
+                    val partnerTag = listenTogetherPartnerName.ifBlank { "Partner" }
+                    Text(
+                        text = when {
+                            isListenTogetherPaired && isListenTogetherSyncPaused -> "Sync Paused · ${track.artist}"
+                            isListenTogetherPaired && isListenTogetherPartnerOnline -> "With $partnerTag · ${track.artist}"
+                            isListenTogetherPaired -> "Listening Together · ${track.artist}"
+                            else -> track.artist
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isListenTogetherPaired) tokens.accent else tokens.fgSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (onSkipPrevious != null) {

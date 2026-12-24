@@ -107,6 +107,7 @@ import com.example.ui.components.ShareJellyBeatPlaylistSheet
 import com.example.ui.components.JellyBeatBottomDock
 import com.example.ui.components.LiquidGlassFrostedSheet
 import com.example.ui.components.ListenIdentifySheet
+import com.example.ui.components.ListenTogetherSheet
 import com.example.ui.components.LocalLiquidGlassBackdrop
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.TrackOptionsSheet
@@ -253,6 +254,7 @@ fun ShadeTubeApp(
     // so typing in Search, loading Home, or updating Stats never recomposes the root shell, dock, or mini-player.
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playback by viewModel.playback.collectAsStateWithLifecycle()
+    val listenTogetherState by viewModel.listenTogether.collectAsStateWithLifecycle()
     val queueState by viewModel.queueState.collectAsStateWithLifecycle()
     val queueUndoEvent by viewModel.queueUndoEvent.collectAsStateWithLifecycle()
     val pendingPlaylistTrack by viewModel.pendingPlaylistPickerTrack.collectAsStateWithLifecycle()
@@ -331,6 +333,7 @@ fun ShadeTubeApp(
         var showNowPlaying by rememberSaveable { mutableStateOf(false) }
         var showMiniQueueSheet by rememberSaveable { mutableStateOf(false) }
         var showListenIdentifySheet by remember { mutableStateOf(false) }
+        var showListenTogetherSheet by remember { mutableStateOf(false) }
         var showImportPlaylistSheet by remember { mutableStateOf(false) }
         var showOfflineImportSheet by remember { mutableStateOf(false) }
         var pendingOfflinePayload by remember { mutableStateOf<JellyBeatPlaylistShare.SharedPlaylistPayload?>(null) }
@@ -643,6 +646,9 @@ fun ShadeTubeApp(
                                                 onSaveSuggestedPlaylist = viewModel::saveSuggestedPlaylist,
                                                 onRefreshHome = { viewModel.loadHomeFeed(forceRefresh = true) },
                                                 onOpenListenIdentify = { showListenIdentifySheet = true },
+                                                onOpenListenTogether = { showListenTogetherSheet = true },
+                                                isListenTogetherPaired = listenTogetherState.isPaired,
+                                                isListenTogetherPartnerOnline = listenTogetherState.partnerOnline,
                                                 onOpenEqualizer = { navController.navigate(ROUTE_EQUALIZER) },
                                                 onOpenStats = { navController.navigate(ROUTE_STATS) },
                                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
@@ -903,6 +909,10 @@ fun ShadeTubeApp(
                                     playback.currentTrack?.let(viewModel::toggleLike)
                                 },
                                 isWideLayout = useRail,
+                                isListenTogetherPaired = listenTogetherState.isPaired,
+                                isListenTogetherPartnerOnline = listenTogetherState.partnerOnline,
+                                listenTogetherPartnerName = listenTogetherState.partnerName,
+                                isListenTogetherSyncPaused = listenTogetherState.isSyncPaused,
                                 backdropState = dockBackdropState,
                                 modifier = if (useRail || !showPrimaryNav) Modifier.navigationBarsPadding() else Modifier
                             )
@@ -988,7 +998,9 @@ fun ShadeTubeApp(
                     },
                     isDownloaded = playback.currentTrack?.id in downloadedTrackIds,
                     downloadProgress = playback.currentTrack?.id?.let { activeDownloads[it]?.progress },
-                    onToggleDownload = viewModel::toggleDownload
+                    onToggleDownload = viewModel::toggleDownload,
+                    listenTogetherState = listenTogetherState,
+                    onOpenListenTogether = { showListenTogetherSheet = true }
                 )
             }
 
@@ -1159,6 +1171,19 @@ fun ShadeTubeApp(
                         navigateTopLevel(ROUTE_SEARCH)
                     },
                     onDismiss = { showListenIdentifySheet = false }
+                )
+            }
+
+            if (showListenTogetherSheet) {
+                ListenTogetherSheet(
+                    state = listenTogetherState,
+                    onCreateRoom = viewModel::createListenTogetherRoom,
+                    onJoinRoom = viewModel::joinListenTogetherRoom,
+                    onLeaveRoom = viewModel::leaveListenTogetherRoom,
+                    onRevokeRoom = viewModel::revokeListenTogetherRoom,
+                    onToggleSyncPaused = viewModel::setListenTogetherSyncPaused,
+                    onClearMessages = viewModel::clearListenTogetherMessages,
+                    onDismiss = { showListenTogetherSheet = false }
                 )
             }
         }

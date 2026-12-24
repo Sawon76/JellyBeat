@@ -42,6 +42,8 @@ local.properties
 .env
 .env.*
 google-services.json
+database.rules.json
+firebase-rules-tests/
 debug.keystore
 *.jks
 *.keystore
