@@ -83,7 +83,7 @@
 
         <!-- Dynamic launcher icon aliases (switched in Settings -> Appearance -> App Icon) -->
         <activity-alias
-            android:name=".MainActivityClassic"
+            android:name=".MainActivityMintChill"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
@@ -97,12 +97,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivitySunset"
+            android:name=".MainActivityOceanChill"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_sunset"
+            android:icon="@mipmap/ic_launcher_ocean_chill"
             android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_sunset_round"
+            android:roundIcon="@mipmap/ic_launcher_ocean_chill_round"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -111,12 +111,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivityMidnight"
+            android:name=".MainActivityVioletChill"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_midnight"
+            android:icon="@mipmap/ic_launcher_violet_chill"
             android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_midnight_round"
+            android:roundIcon="@mipmap/ic_launcher_violet_chill_round"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -125,26 +125,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivityMono"
+            android:name=".MainActivityBerryChill"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_mono"
+            android:icon="@mipmap/ic_launcher_berry_chill"
             android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_mono_round"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name=".MainActivityMint"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_mint"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_mint_round"
+            android:roundIcon="@mipmap/ic_launcher_berry_chill_round"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

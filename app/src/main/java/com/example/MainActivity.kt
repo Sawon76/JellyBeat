@@ -117,18 +117,20 @@ import com.example.ui.screens.ArtistOnboardingScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
-import com.example.ui.screens.NameOnboardingScreen
+import com.example.ui.screens.MascotSplashAndOnboardingScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.QueueManagementPane
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.theme.AccentGradientBackdrop
+import com.example.ui.theme.AppIconManager
 import com.example.ui.theme.LocalShadeTokens
 import com.example.ui.theme.ShadeTubeTheme
 import com.example.update.AppUpdateManager
 import java.util.Locale
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -273,14 +275,26 @@ fun ShadeTubeApp(
         accentPreset = settings.accentPreset
     ) {
         val tokens = LocalShadeTokens.current
-        if (!onboardingResolved) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                AccentGradientBackdrop(palette = tokens.accentBackground)
+        val rootContext = LocalContext.current
+        val initialIconPreset = remember(rootContext) { AppIconManager.getActiveIcon(rootContext) }
+        val splashIconPreset = if (onboardingResolved) settings.appIconPreset else initialIconPreset
+
+        var splashMinTimeElapsed by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            if (!splashMinTimeElapsed) {
+                delay(1500L)
+                splashMinTimeElapsed = true
             }
-            return@ShadeTubeTheme
         }
-        if (showNameOnboarding) {
-            NameOnboardingScreen(
+
+        val isSplashPhase = !onboardingResolved || !splashMinTimeElapsed
+
+        // First-launch path & initial splash: keep one shared MascotSplashAndOnboardingScreen
+        // mounted so the mascot smoothly shrinks and glides upward into the name input screen.
+        if (isSplashPhase || showNameOnboarding) {
+            MascotSplashAndOnboardingScreen(
+                iconPreset = splashIconPreset,
+                showNameInput = !isSplashPhase && showNameOnboarding,
                 onSubmitName = viewModel::completeNameOnboarding
             )
             return@ShadeTubeTheme
@@ -532,9 +546,9 @@ fun ShadeTubeApp(
                         contentColor = tokens.fgPrimary,
                         header = {
                             Image(
-                                painter = painterResource(id = R.drawable.ic_jellybeat_logo),
+                                painter = painterResource(id = settings.appIconPreset.previewRes),
                                 contentDescription = stringResource(R.string.app_name),
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .padding(top = 12.dp, bottom = 12.dp)
                                     .size(40.dp)

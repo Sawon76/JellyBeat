@@ -2956,13 +2956,13 @@ private fun AppearanceSettingsCard(
                     Spacer(Modifier.height(14.dp))
 
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        AppIconPreset.entries.chunked(3).forEach { rowIcons ->
+                        AppIconPreset.entries.chunked(4).forEach { rowIcons ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 rowIcons.forEach { iconPreset ->
                                     val selected = appIconPreset == iconPreset
@@ -2977,39 +2977,39 @@ private fun AppearanceSettingsCard(
                                         if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.hairlineDefault
                                     }
                                     Surface(
-                                        shape = SquircleShape(16.dp),
+                                        shape = SquircleShape(14.dp),
                                         color = cardBg,
                                         border = BorderStroke(if (selected) 1.5.dp else 1.dp, cardBorder),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(SquircleShape(16.dp))
+                                            .clip(SquircleShape(14.dp))
                                             .clickable { onSelectAppIcon(iconPreset) }
                                             .testTag("app_icon_preset_${iconPreset.id}")
                                     ) {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                                                .padding(vertical = 10.dp, horizontal = 4.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            Box(modifier = Modifier.size(54.dp)) {
+                                            Box(modifier = Modifier.size(48.dp)) {
                                                 Image(
                                                     painter = painterResource(id = iconPreset.previewRes),
                                                     contentDescription = "${iconPreset.label} app icon",
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .clip(SquircleShape(14.dp))
+                                                        .clip(SquircleShape(13.dp))
                                                         .border(
                                                             1.dp,
                                                             Color.White.copy(alpha = if (tokens.isDark) 0.12f else 0.25f),
-                                                            SquircleShape(14.dp)
+                                                            SquircleShape(13.dp)
                                                         )
                                                 )
                                                 if (selected) {
                                                     Box(
                                                         modifier = Modifier
                                                             .align(Alignment.TopEnd)
-                                                            .size(18.dp)
+                                                            .size(16.dp)
                                                             .clip(CircleShape)
                                                             .background(tokens.accent)
                                                             .border(1.5.dp, tokens.bgBase, CircleShape),
@@ -3019,15 +3019,15 @@ private fun AppearanceSettingsCard(
                                                             imageVector = Icons.Rounded.Check,
                                                             contentDescription = "Selected",
                                                             tint = checkContrastFor(tokens.accent),
-                                                            modifier = Modifier.size(11.dp)
+                                                            modifier = Modifier.size(10.dp)
                                                         )
                                                     }
                                                 }
                                             }
-                                            Spacer(Modifier.height(8.dp))
+                                            Spacer(Modifier.height(6.dp))
                                             Text(
                                                 text = iconPreset.label,
-                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                                 ),
                                                 color = if (selected) tokens.fgPrimary else tokens.fgTertiary,
@@ -3037,7 +3037,7 @@ private fun AppearanceSettingsCard(
                                         }
                                     }
                                 }
-                                repeat(3 - rowIcons.size) {
+                                repeat(4 - rowIcons.size) {
                                     Spacer(Modifier.weight(1f))
                                 }
                             }

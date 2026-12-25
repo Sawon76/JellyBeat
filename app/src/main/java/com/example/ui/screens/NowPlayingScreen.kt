@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1379,55 +1380,60 @@ private fun NowPlayingUtilityStrip(
     var showSleepMenu by remember { mutableStateOf(false) }
     val isDisliked = track.id in settings.blockedSmartTrackIds
 
-    Row(
+    Box(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+        contentAlignment = Alignment.Center
     ) {
-        UtilityGlassPill(
-            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-            label = "Playlist",
-            active = false,
-            onClick = { onAddToPlaylist(track) }
-        )
-
-        UtilityGlassPill(
-            icon = if (isDisliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
-            label = "Dislike",
-            active = isDisliked,
-            onClick = { onDislikeTrack(track) }
-        )
-
-        Box {
-            val sleepLabel = when {
-                playback.smartSleepFinishingLastSong -> "Finishing..."
-                playback.smartSleepActive && playback.sleepTimerRemainingSec > 0 ->
-                    SmartSleepRules.formatRemaining(playback.sleepTimerRemainingSec)
-                else -> "Smart Sleep"
-            }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             UtilityGlassPill(
-                icon = Icons.Rounded.Bedtime,
-                label = sleepLabel,
-                active = playback.smartSleepActive,
-                onClick = { showSleepMenu = true }
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                label = "Playlist",
+                active = false,
+                onClick = { onAddToPlaylist(track) }
             )
-            if (showSleepMenu) {
-                SmartSleepSheet(
-                    playback = playback,
-                    defaultMinutes = settings.smartSleepLastMinutes,
-                    onStartOrUpdate = { min -> onSetSleepTimer(min) },
-                    onTurnOff = { onSetSleepTimer(0) },
-                    onDismiss = { showSleepMenu = false }
-                )
-            }
-        }
 
-        UtilityGlassPill(
-            icon = Icons.Rounded.Equalizer,
-            label = if (settings.eqEnabled) "EQ On" else "EQ",
-            active = settings.eqEnabled,
-            onClick = onOpenEqualizer
-        )
+            UtilityGlassPill(
+                icon = if (isDisliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                label = "Dislike",
+                active = isDisliked,
+                onClick = { onDislikeTrack(track) }
+            )
+
+            Box {
+                val sleepLabel = when {
+                    playback.smartSleepFinishingLastSong -> "Finishing..."
+                    playback.smartSleepActive && playback.sleepTimerRemainingSec > 0 ->
+                        SmartSleepRules.formatRemaining(playback.sleepTimerRemainingSec)
+                    else -> "Smart Sleep"
+                }
+                UtilityGlassPill(
+                    icon = Icons.Rounded.Bedtime,
+                    label = sleepLabel,
+                    active = playback.smartSleepActive,
+                    onClick = { showSleepMenu = true }
+                )
+                if (showSleepMenu) {
+                    SmartSleepSheet(
+                        playback = playback,
+                        defaultMinutes = settings.smartSleepLastMinutes,
+                        onStartOrUpdate = { min -> onSetSleepTimer(min) },
+                        onTurnOff = { onSetSleepTimer(0) },
+                        onDismiss = { showSleepMenu = false }
+                    )
+                }
+            }
+
+            UtilityGlassPill(
+                icon = Icons.Rounded.Equalizer,
+                label = if (settings.eqEnabled) "EQ On" else "EQ",
+                active = settings.eqEnabled,
+                onClick = onOpenEqualizer
+            )
+        }
     }
 }
 
@@ -1441,26 +1447,30 @@ private fun UtilityGlassPill(
     val tokens = LocalShadeTokens.current
     Surface(
         modifier = Modifier
+            .height(34.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,
         color = if (active) tokens.accent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.12f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) tokens.accent else Color.White.copy(alpha = 0.90f),
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (active) tokens.accent else Color.White.copy(alpha = 0.88f)
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                color = if (active) tokens.accent else Color.White.copy(alpha = 0.88f),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

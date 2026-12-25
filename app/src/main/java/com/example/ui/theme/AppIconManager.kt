@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.annotation.DrawableRes
+import androidx.annotation.RawRes
 import com.example.R
 
 enum class AppIconPreset(
@@ -11,46 +12,44 @@ enum class AppIconPreset(
     val label: String,
     val aliasClassName: String,
     @DrawableRes val previewRes: Int,
-    @DrawableRes val notificationSmallIconRes: Int
+    @DrawableRes val notificationSmallIconRes: Int,
+    @RawRes val animationRes: Int
 ) {
-    CLASSIC(
-        id = "classic",
-        label = "Classic",
-        aliasClassName = "com.example.MainActivityClassic",
-        previewRes = R.drawable.ic_app_icon_classic_preview,
-        notificationSmallIconRes = R.mipmap.ic_launcher
-    ),
-    SUNSET(
-        id = "sunset",
-        label = "Sunset",
-        aliasClassName = "com.example.MainActivitySunset",
-        previewRes = R.drawable.ic_app_icon_sunset_preview,
-        notificationSmallIconRes = R.mipmap.ic_launcher_sunset
-    ),
-    MIDNIGHT(
-        id = "midnight",
-        label = "Midnight",
-        aliasClassName = "com.example.MainActivityMidnight",
-        previewRes = R.drawable.ic_app_icon_midnight_preview,
-        notificationSmallIconRes = R.mipmap.ic_launcher_midnight
-    ),
-    MONO(
-        id = "mono",
-        label = "Mono",
-        aliasClassName = "com.example.MainActivityMono",
-        previewRes = R.drawable.ic_app_icon_mono_preview,
-        notificationSmallIconRes = R.mipmap.ic_launcher_mono
-    ),
-    MINT(
-        id = "mint",
+    MINT_CHILL(
+        id = "mint_chill",
         label = "Mint",
-        aliasClassName = "com.example.MainActivityMint",
-        previewRes = R.drawable.ic_app_icon_mint_preview,
-        notificationSmallIconRes = R.mipmap.ic_launcher_mint
+        aliasClassName = "com.example.MainActivityMintChill",
+        previewRes = R.drawable.ic_app_icon_mint_chill_preview,
+        notificationSmallIconRes = R.mipmap.ic_launcher,
+        animationRes = R.raw.mascot_anim_mint
+    ),
+    OCEAN_CHILL(
+        id = "ocean_chill",
+        label = "Ocean",
+        aliasClassName = "com.example.MainActivityOceanChill",
+        previewRes = R.drawable.ic_app_icon_ocean_chill_preview,
+        notificationSmallIconRes = R.mipmap.ic_launcher_ocean_chill,
+        animationRes = R.raw.mascot_anim_ocean
+    ),
+    VIOLET_CHILL(
+        id = "violet_chill",
+        label = "Violet",
+        aliasClassName = "com.example.MainActivityVioletChill",
+        previewRes = R.drawable.ic_app_icon_violet_chill_preview,
+        notificationSmallIconRes = R.mipmap.ic_launcher_violet_chill,
+        animationRes = R.raw.mascot_anim_violet
+    ),
+    BERRY_CHILL(
+        id = "berry_chill",
+        label = "Berry",
+        aliasClassName = "com.example.MainActivityBerryChill",
+        previewRes = R.drawable.ic_app_icon_berry_chill_preview,
+        notificationSmallIconRes = R.mipmap.ic_launcher_berry_chill,
+        animationRes = R.raw.mascot_anim_berry
     );
 
     companion object {
-        val DEFAULT = CLASSIC
+        val DEFAULT = MINT_CHILL
 
         fun fromId(id: String?): AppIconPreset {
             return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DEFAULT

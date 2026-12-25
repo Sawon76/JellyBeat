@@ -16,8 +16,8 @@ android {
     applicationId = "com.jelly.beat"
     minSdk = 24
     targetSdk = 36
-    versionCode = 40
-    versionName = "7.0.1"
+    versionCode = 41
+    versionName = "7.0.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
