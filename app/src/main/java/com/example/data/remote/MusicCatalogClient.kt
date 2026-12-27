@@ -72,6 +72,24 @@ class MusicCatalogClient(
     }
 
     /**
+     * Fetches YouTube Music's native Song Radio (`RDAMVM<videoId>`) for [seedTrack] with one
+     * automatic retry on failure/empty response. Never falls back to searching by the song title.
+     */
+    suspend fun fetchRadioRelatedWithRetry(seedTrack: Track, limit: Int = 35): List<Track> =
+        withContext(Dispatchers.IO) {
+            val seedVideoId = seedTrack.youtubeVideoId().ifBlank {
+                runCatching { innerTube.findVideoIds(seedTrack).firstOrNull().orEmpty() }.getOrDefault("")
+            }
+            if (seedVideoId.isBlank()) return@withContext emptyList()
+
+            repeat(2) {
+                val related = runCatching { innerTube.fetchRelated(seedVideoId, limit) }.getOrDefault(emptyList())
+                if (related.isNotEmpty()) return@withContext related
+            }
+            emptyList()
+        }
+
+    /**
      * Similar songs: YouTube Music radio for the seed video, topped up with artist searches.
      */
     suspend fun fetchSimilarTracks(seedTrack: Track, limit: Int = 20): List<Track> = withContext(Dispatchers.IO) {

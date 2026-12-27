@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -30,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import com.example.ui.theme.SquircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.BookmarkAdded
@@ -83,10 +85,15 @@ import com.example.model.Track
 import com.example.ui.HomeShelf
 import com.example.ui.HomeUiState
 import com.example.ui.components.ExpressiveTopHeaderBar
+import com.example.ui.components.HomeArtistsRowSkeleton
+import com.example.ui.components.HomeDaylistCardSkeleton
+import com.example.ui.components.HomeMadeForYouSkeleton
+import com.example.ui.components.HomeTrackShelfSkeleton
 import com.example.ui.components.LiquidGlassFrostedSheet
 import com.example.ui.components.PlayingBarsIndicator
 import com.example.ui.components.PlaylistCoverBanner
 import com.example.ui.components.ShadeArtwork
+import com.example.ui.components.rememberSkeletonShimmerBrush
 import com.example.ui.theme.LocalShadeTokens
 import java.util.Locale
 import kotlin.math.abs
@@ -174,12 +181,37 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
     ) {
+        val isCompact = maxWidth < 360.dp
         val isTablet = maxWidth >= 600.dp
-        val sidePad = if (isTablet) 28.dp else 20.dp
-        val heroCardWidth = if (isTablet) minOf(maxWidth * 0.56f, 480.dp) else (maxWidth - 68.dp).coerceAtLeast(240.dp)
-        val heroSidePad = ((maxWidth - heroCardWidth) / 2f).coerceAtLeast(24.dp)
-        val trackCardSize = if (isTablet) 156.dp else 136.dp
-        val playlistCardWidth = if (isTablet) 256.dp else 228.dp
+        val sidePad = when {
+            isTablet -> 28.dp
+            isCompact -> 16.dp
+            else -> 20.dp
+        }
+        val heroArtworkHeight = when {
+            isTablet -> 252.dp
+            isCompact -> 184.dp
+            else -> 212.dp
+        }
+        val trackCardSize = if (isTablet) {
+            172.dp
+        } else {
+            ((maxWidth - sidePad * 2 - 14.dp) * 0.46f).coerceIn(132.dp, 168.dp)
+        }
+        val artistAvatarSize = when {
+            isTablet -> 88.dp
+            isCompact -> 68.dp
+            else -> 76.dp
+        }
+        val madeForYouGroupWidth = if (isTablet) {
+            minOf(maxWidth - sidePad * 2 - 24.dp, 460.dp)
+        } else {
+            (maxWidth - sidePad * 2 - 18.dp).coerceAtLeast(260.dp)
+        }
+        val showSkeletons = homeState.isLoading && (
+            heroTracks.isEmpty() || homeState.shelves.isEmpty() || homeState.suggestedPlaylists.isEmpty()
+        )
+        val skeletonBrush = if (showSkeletons) rememberSkeletonShimmerBrush() else null
 
         PullToRefreshBox(
             isRefreshing = isPullRefreshing || (homeState.isLoading && homeState.shelves.isNotEmpty()),
@@ -252,11 +284,11 @@ fun HomeScreen(
                     },
                 contentPadding = PaddingValues(bottom = 140.dp)
             ) {
-        // Expressive Top Header ("JellyBeat" + user name/greeting + 4 right action icons)
+        // Expressive Top Header ("Good afternoon, SSAW" + "JellyBeat" + unified 4-button glass capsule)
         item {
             val userLabel = settings.userName.trim()
             val subtitleText = if (userLabel.isNotBlank()) {
-                "${userLabel.uppercase(Locale.ROOT)} · ${homeState.greeting}"
+                "${homeState.greeting}, $userLabel"
             } else {
                 homeState.greeting
             }
@@ -276,7 +308,7 @@ fun HomeScreen(
             )
             if (settings.privateSession) {
                 Row(
-                    modifier = Modifier.padding(start = 20.dp, bottom = 6.dp),
+                    modifier = Modifier.padding(start = sidePad, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
@@ -307,12 +339,12 @@ fun HomeScreen(
 
         // Mood & Filter Pills Row (translucent accent-harmonized glass pills)
         item {
-            val inactiveChipBg = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.84f)
-            val inactiveChipBorder = if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
+            val inactiveChipBg = if (tokens.isDark) Color.White.copy(alpha = 0.065f) else tokens.bgRaised.copy(alpha = 0.86f)
+            val inactiveChipBorder = if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
+                contentPadding = PaddingValues(horizontal = sidePad),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 2.dp, bottom = 18.dp)
+                modifier = Modifier.padding(top = 4.dp, bottom = 18.dp)
             ) {
                 items(moodChips) { chip ->
                     val selected = selectedMood == chip
@@ -329,53 +361,210 @@ fun HomeScreen(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (selected) tokens.onAccent else tokens.fgPrimary.copy(alpha = 0.86f),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            color = if (selected) tokens.onAccent else tokens.fgPrimary.copy(alpha = 0.88f),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
                         )
                     }
                 }
             }
         }
 
-        // Large Peeking Hero Artwork Carousel (matching reference Home screen)
-        if (heroTracks.isNotEmpty() && selectedMood != "Playlists") {
-            item {
-                val pagerState = rememberPagerState(
-                    initialPage = if (heroTracks.size > 1) 1 else 0,
-                    pageCount = { heroTracks.size }
-                )
-                HorizontalPager(
-                    state = pagerState,
-                    contentPadding = PaddingValues(horizontal = heroSidePad),
-                    pageSpacing = if (isTablet) 16.dp else 12.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_hero_carousel")
-                ) { page ->
-                    val track = heroTracks[page]
-                    HeroCarouselCard(
-                        track = track,
-                        badge = homeState.daylistBadge,
-                        isCurrent = playback.currentTrack?.id == track.id,
-                        isPlaying = playback.isPlaying,
-                        onPlay = { onPlayTrack(track, heroTracks) },
-                        onShuffle = {
-                            val shuffled = heroTracks.shuffled()
-                            onPlayTrack(shuffled.first(), shuffled)
-                        }
+        // Framed Glass Daylist Hero Card (or Skeleton while loading)
+        if (selectedMood != "Playlists") {
+            if (heroTracks.isNotEmpty()) {
+                item {
+                    val pagerState = rememberPagerState(
+                        initialPage = 0,
+                        pageCount = { heroTracks.size }
                     )
+                    val daylistLabel = remember(homeState.greeting) {
+                        val lower = homeState.greeting.lowercase(Locale.ROOT)
+                        val slot = when {
+                            "morning" in lower -> "morning"
+                            "afternoon" in lower -> "afternoon"
+                            "evening" in lower -> "evening"
+                            else -> "night"
+                        }
+                        "Your $slot daylist"
+                    }
+                    HorizontalPager(
+                        state = pagerState,
+                        contentPadding = PaddingValues(horizontal = sidePad),
+                        pageSpacing = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_hero_carousel")
+                    ) { page ->
+                        val track = heroTracks[page]
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            HeroDaylistGlassCard(
+                                track = track,
+                                daylistLabel = daylistLabel,
+                                artworkHeight = heroArtworkHeight,
+                                isCurrent = playback.currentTrack?.id == track.id,
+                                isPlaying = playback.isPlaying,
+                                onPlay = { onPlayTrack(track, heroTracks) },
+                                onShuffle = {
+                                    val shuffled = heroTracks.shuffled()
+                                    onPlayTrack(shuffled.first(), shuffled)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 560.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            } else if (homeState.isLoading && skeletonBrush != null) {
+                item(key = "skeleton_daylist") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = sidePad),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        HomeDaylistCardSkeleton(
+                            artworkHeight = heroArtworkHeight,
+                            brush = skeletonBrush,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 560.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+
+        // Made for you — Grouped Glass Cards (3 playlists per group, horizontally scrollable)
+        if (homeState.suggestedPlaylists.isNotEmpty() && (selectedMood == "All" || selectedMood == "Playlists")) {
+            item {
+                val playlistGroups = remember(homeState.suggestedPlaylists) {
+                    homeState.suggestedPlaylists.chunked(3)
+                }
+                CleanSectionHeader(
+                    title = "Made for you",
+                    sidePad = sidePad
+                )
+                if (selectedMood == "Playlists") {
+                    MadeForYouGroupedCard(
+                        playlists = homeState.suggestedPlaylists,
+                        savedPlaylistNames = savedPlaylistNames,
+                        currentTrackId = playback.currentTrack?.id,
+                        isPlaying = playback.isPlaying,
+                        onOpen = { openedPlaylist = it },
+                        onPlay = { playlist ->
+                            val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
+                            if (isPlCurrent) {
+                                onTogglePlayPause()
+                            } else if (playlist.tracks.isNotEmpty()) {
+                                onPlayTrack(playlist.tracks.first(), playlist.tracks)
+                            }
+                        },
+                        onSave = onSaveSuggestedPlaylist,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = sidePad)
+                    )
+                } else if (playlistGroups.size == 1) {
+                    MadeForYouGroupedCard(
+                        playlists = playlistGroups.first(),
+                        savedPlaylistNames = savedPlaylistNames,
+                        currentTrackId = playback.currentTrack?.id,
+                        isPlaying = playback.isPlaying,
+                        onOpen = { openedPlaylist = it },
+                        onPlay = { playlist ->
+                            val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
+                            if (isPlCurrent) {
+                                onTogglePlayPause()
+                            } else if (playlist.tracks.isNotEmpty()) {
+                                onPlayTrack(playlist.tracks.first(), playlist.tracks)
+                            }
+                        },
+                        onSave = onSaveSuggestedPlaylist,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = sidePad)
+                    )
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = sidePad),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(
+                            items = playlistGroups,
+                            key = { group -> "mfy_group_${group.first().id}" }
+                        ) { group ->
+                            MadeForYouGroupedCard(
+                                playlists = group,
+                                savedPlaylistNames = savedPlaylistNames,
+                                currentTrackId = playback.currentTrack?.id,
+                                isPlaying = playback.isPlaying,
+                                onOpen = { openedPlaylist = it },
+                                onPlay = { playlist ->
+                                    val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
+                                    if (isPlCurrent) {
+                                        onTogglePlayPause()
+                                    } else if (playlist.tracks.isNotEmpty()) {
+                                        onPlayTrack(playlist.tracks.first(), playlist.tracks)
+                                    }
+                                },
+                                onSave = onSaveSuggestedPlaylist,
+                                modifier = Modifier.width(madeForYouGroupWidth)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(26.dp))
+            }
+        }
+
+        // Your favorite artists — Circular Portraits Row
+        if (settings.favoriteArtists.isNotEmpty() && (selectedMood == "All" || selectedMood == "Artists")) {
+            item {
+                CleanSectionHeader(
+                    title = "Your favorite artists",
+                    sidePad = sidePad
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = sidePad),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 14.dp)
+                ) {
+                    items(settings.favoriteArtists, key = { "fav_artist_${it.lowercase(Locale.ROOT)}" }) { artistName ->
+                        val resolvedAvatar = artistAvatars[artistName.lowercase(Locale.ROOT)].orEmpty()
+                        val fallbackArtwork = remember(homeState.shelves, artistName, resolvedAvatar) {
+                            if (resolvedAvatar.isNotBlank()) {
+                                resolvedAvatar
+                            } else {
+                                homeState.shelves
+                                    .flatMap { it.tracks }
+                                    .firstOrNull { it.artist.contains(artistName, ignoreCase = true) && it.artworkUrl.isNotBlank() }
+                                    ?.artworkUrl
+                                    .orEmpty()
+                            }
+                        }
+                        ArtistCircleItem(
+                            artistName = artistName,
+                            artworkUrl = fallbackArtwork,
+                            avatarSize = artistAvatarSize,
+                            onClick = { onPlayArtist(artistName) }
+                        )
+                    }
                 }
                 Spacer(Modifier.height(24.dp))
             }
         }
 
-        // Jump Back In (Recently Played)
+        // Recently Played
         if (recentTracks.isNotEmpty() && selectedMood == "All") {
             item {
-                ExpressiveShelfHeader(
-                    kicker = "JUMP BACK IN",
-                    title = "Recently Played",
-                    coverTrack = recentTracks.firstOrNull()
+                CleanSectionHeader(
+                    title = "Recently played",
+                    sidePad = sidePad
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = sidePad),
@@ -395,90 +584,43 @@ fun HomeScreen(
             }
         }
 
-        // Suggested Playlists (2x2 collage banner + Save pill + circular Play button)
-        if (homeState.suggestedPlaylists.isNotEmpty() && (selectedMood == "All" || selectedMood == "Playlists")) {
-            item {
-                ExpressiveShelfHeader(
-                    kicker = "MADE FOR YOU",
-                    title = "Suggested Playlists",
-                    coverTrack = homeState.suggestedPlaylists.firstOrNull()?.tracks?.firstOrNull()
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = sidePad),
-                    horizontalArrangement = Arrangement.spacedBy(if (isTablet) 16.dp else 14.dp)
-                ) {
-                    items(homeState.suggestedPlaylists, key = { "suggested_${it.id}" }) { playlist ->
-                        val isSaved = playlist.title.lowercase(Locale.ROOT) in savedPlaylistNames
-                        val isPlaylistCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
-                        val isPlaylistPlaying = isPlaylistCurrent && playback.isPlaying
-                        SuggestedPlaylistCard(
-                            playlist = playlist,
-                            isSaved = isSaved,
-                            isPlaying = isPlaylistPlaying,
-                            cardWidth = playlistCardWidth,
-                            onOpen = { openedPlaylist = playlist },
-                            onPlay = {
-                                if (isPlaylistCurrent) {
-                                    onTogglePlayPause()
-                                } else if (playlist.tracks.isNotEmpty()) {
-                                    onPlayTrack(playlist.tracks.first(), playlist.tracks)
-                                }
-                            },
-                            onSave = { onSaveSuggestedPlaylist(playlist) }
-                        )
-                    }
+        // Loading Skeletons / Error state
+        if (homeState.isLoading && homeState.shelves.isEmpty() && skeletonBrush != null) {
+            if (homeState.suggestedPlaylists.isEmpty()) {
+                item(key = "skeleton_made_for_you") {
+                    HomeMadeForYouSkeleton(sidePad = sidePad, brush = skeletonBrush)
+                    Spacer(Modifier.height(26.dp))
                 }
+            }
+            if (settings.favoriteArtists.isEmpty()) {
+                item(key = "skeleton_artists") {
+                    HomeArtistsRowSkeleton(
+                        sidePad = sidePad,
+                        avatarSize = artistAvatarSize,
+                        brush = skeletonBrush
+                    )
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+            item(key = "skeleton_shelf_1") {
+                HomeTrackShelfSkeleton(
+                    sidePad = sidePad,
+                    cardSize = trackCardSize,
+                    itemSpacing = if (isTablet) 16.dp else 14.dp,
+                    brush = skeletonBrush,
+                    titleWidth = 140.dp
+                )
                 Spacer(Modifier.height(26.dp))
             }
-        }
-
-        // Favorite Artists Circular Portraits Row
-        if (settings.favoriteArtists.isNotEmpty() && (selectedMood == "All" || selectedMood == "Artists")) {
-            item {
-                ExpressiveShelfHeader(
-                    kicker = "YOUR ARTISTS",
-                    title = "From Your Favorite Artists",
-                    coverTrack = homeState.shelves.firstOrNull()?.tracks?.firstOrNull()
+            item(key = "skeleton_shelf_2") {
+                HomeTrackShelfSkeleton(
+                    sidePad = sidePad,
+                    cardSize = trackCardSize,
+                    itemSpacing = if (isTablet) 16.dp else 14.dp,
+                    brush = skeletonBrush,
+                    titleWidth = 196.dp
                 )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    items(settings.favoriteArtists, key = { "fav_artist_${it.lowercase(Locale.ROOT)}" }) { artistName ->
-                        val resolvedAvatar = artistAvatars[artistName.lowercase(Locale.ROOT)].orEmpty()
-                        val fallbackArtwork = remember(homeState.shelves, artistName, resolvedAvatar) {
-                            if (resolvedAvatar.isNotBlank()) {
-                                resolvedAvatar
-                            } else {
-                                homeState.shelves
-                                    .flatMap { it.tracks }
-                                    .firstOrNull { it.artist.contains(artistName, ignoreCase = true) && it.artworkUrl.isNotBlank() }
-                                    ?.artworkUrl
-                                    .orEmpty()
-                            }
-                        }
-                        ArtistCircleItem(
-                            artistName = artistName,
-                            artworkUrl = fallbackArtwork,
-                            onClick = { onPlayArtist(artistName) }
-                        )
-                    }
-                }
                 Spacer(Modifier.height(26.dp))
-            }
-        }
-
-        // Loading / Error state
-        if (homeState.isLoading && homeState.shelves.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 40.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = tokens.accent)
-                }
             }
         } else if (homeState.errorMessage != null && homeState.shelves.isEmpty()) {
             item {
@@ -515,10 +657,13 @@ fun HomeScreen(
                 key = { it.title },
                 contentType = { "music_shelf" }
             ) { shelf: HomeShelf ->
-                ExpressiveShelfHeader(
-                    kicker = shelf.subtitle.ifBlank { "CURATED MIX" }.uppercase(Locale.ROOT),
-                    title = shelf.title,
-                    coverTrack = shelf.tracks.firstOrNull()
+                val displayTitle = when {
+                    shelf.title.equals("Trending & Most Popular", ignoreCase = true) -> "Trending now"
+                    else -> shelf.title
+                }
+                CleanSectionHeader(
+                    title = displayTitle,
+                    sidePad = sidePad
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = sidePad),
@@ -792,13 +937,15 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroCarouselCard(
+private fun HeroDaylistGlassCard(
     track: Track,
-    badge: String,
+    daylistLabel: String,
+    artworkHeight: androidx.compose.ui.unit.Dp,
     isCurrent: Boolean,
     isPlaying: Boolean,
     onPlay: () -> Unit,
-    onShuffle: () -> Unit
+    onShuffle: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
     val context = LocalContext.current
@@ -811,127 +958,113 @@ private fun HeroCarouselCard(
             .crossfade(false)
             .build()
     }
+    val cardBg = if (tokens.isDark) Color.White.copy(alpha = 0.065f) else tokens.bgRaised.copy(alpha = 0.90f)
+    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
+    val shuffleBg = if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.bgElevated
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(332.dp)
+    Surface(
+        modifier = modifier
             .clip(SquircleShape(24.dp))
-            .background(tokens.bgElevated)
-            .clickable(onClick = onPlay)
+            .clickable(onClick = onPlay),
+        shape = SquircleShape(24.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder)
     ) {
-        if (track.artworkUrl.isNotBlank()) {
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(tokens.accent.copy(alpha = 0.55f), tokens.bgSunken)
-                        )
-                    )
-            )
-        }
-
-        // Smooth bottom gradient scrim for legible white typography
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.10f),
-                        0.48f to Color.Transparent,
-                        0.76f to Color.Black.copy(alpha = 0.55f),
-                        1f to Color.Black.copy(alpha = 0.88f)
-                    )
-                )
-        )
-
-        // Subtle top-left Daylist pill + top-right Shuffle icon
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (badge.isNotBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.42f)
-                ) {
-                    Text(
-                        text = badge.uppercase(Locale.ROOT),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(artworkHeight)
+                    .clip(SquircleShape(18.dp))
+                    .background(tokens.bgElevated)
+            ) {
+                if (track.artworkUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = imageRequest,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(tokens.accent.copy(alpha = 0.55f), tokens.bgSunken)
+                                )
+                            )
                     )
                 }
-            } else {
-                Spacer(Modifier.width(1.dp))
+
+                if (isCurrent) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.56f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayingBarsIndicator(isPlaying = isPlaying)
+                    }
+                }
             }
 
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.42f))
-                    .clickable(onClick = onShuffle)
-                    .testTag("daylist_shuffle_button"),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = "Shuffle mix",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = daylistLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.fgPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.fgSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-        // Overlaid Track Title & Artist anchored bottom-left (exact reference layout)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 18.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = track.artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.84f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (isCurrent) {
-                Spacer(Modifier.width(12.dp))
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.5f)),
+                        .background(shuffleBg)
+                        .border(1.dp, cardBorder, CircleShape)
+                        .clickable(onClick = onShuffle)
+                        .testTag("daylist_shuffle_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    PlayingBarsIndicator(isPlaying = isPlaying)
+                    Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle daylist",
+                        tint = tokens.fgPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
@@ -939,174 +1072,142 @@ private fun HeroCarouselCard(
 }
 
 @Composable
-private fun ExpressiveShelfHeader(
-    kicker: String,
+private fun CleanSectionHeader(
     title: String,
-    coverTrack: Track?
+    sidePad: androidx.compose.ui.unit.Dp,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null
 ) {
     val tokens = LocalShadeTokens.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+            .padding(start = sidePad, end = sidePad, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        if (coverTrack != null) {
-            ShadeArtwork(
-                url = coverTrack.artworkUrl,
-                title = coverTrack.title,
-                size = 38.dp,
-                cornerRadius = 10.dp,
-                source = coverTrack.source
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = tokens.fgPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!actionLabel.isNullOrBlank() && onActionClick != null) {
+            Spacer(Modifier.width(8.dp))
             Text(
-                text = kicker,
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.fgTertiary,
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = tokens.accent,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = tokens.fgPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onActionClick)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
     }
 }
 
 @Composable
-private fun SuggestedPlaylistCard(
-    playlist: SuggestedPlaylist,
-    isSaved: Boolean,
-    isPlaying: Boolean = false,
-    cardWidth: androidx.compose.ui.unit.Dp = 228.dp,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
-    onSave: () -> Unit
+private fun MadeForYouGroupedCard(
+    playlists: List<SuggestedPlaylist>,
+    savedPlaylistNames: Set<String>,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    onOpen: (SuggestedPlaylist) -> Unit,
+    onPlay: (SuggestedPlaylist) -> Unit,
+    onSave: (SuggestedPlaylist) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
-    val glassContainerColor = if (tokens.isDark) {
-        Color.White.copy(alpha = 0.075f)
-    } else {
-        tokens.bgRaised.copy(alpha = 0.85f)
-    }
-    val glassBorderColor = if (tokens.isDark) {
-        if (isSaved) tokens.accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.13f)
-    } else {
-        tokens.hairlineSubtle
-    }
+    val cardBg = if (tokens.isDark) Color.White.copy(alpha = 0.065f) else tokens.bgRaised.copy(alpha = 0.90f)
+    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
+    val dividerColor = if (tokens.isDark) Color.White.copy(alpha = 0.08f) else tokens.hairlineSubtle
+
     Surface(
-        modifier = Modifier
-            .width(cardWidth)
-            .clickable(onClick = onOpen)
-            .testTag("suggested_playlist_${playlist.id}"),
+        modifier = modifier,
         shape = SquircleShape(22.dp),
-        color = glassContainerColor,
-        border = BorderStroke(1.dp, glassBorderColor)
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PlaylistCoverBanner(
-                tracks = playlist.tracks,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f),
-                cornerRadius = 14.dp
-            )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            playlists.forEachIndexed { index, playlist ->
+                val isSaved = playlist.title.lowercase(Locale.ROOT) in savedPlaylistNames
+                val isPlaylistPlaying = isPlaying && playlist.tracks.any { it.id == currentTrackId }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "${playlist.categoryTag.uppercase(Locale.ROOT)} · ${playlist.tracks.size} songs",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = playlist.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.fgPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = playlist.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.fgSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.height(34.dp)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
+                Row(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onSave),
-                    shape = CircleShape,
-                    color = if (isSaved) {
-                        tokens.accentTint
-                    } else if (tokens.isDark) {
-                        Color.White.copy(alpha = 0.08f)
-                    } else {
-                        tokens.bgElevated
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSaved) {
-                            tokens.accent.copy(alpha = 0.45f)
-                        } else if (tokens.isDark) {
-                            Color.White.copy(alpha = 0.14f)
-                        } else {
-                            tokens.hairlineSubtle
-                        }
-                    )
+                        .fillMaxWidth()
+                        .clickable { onOpen(playlist) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("suggested_playlist_${playlist.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    PlaylistCoverBanner(
+                        tracks = playlist.tracks,
+                        modifier = Modifier.size(56.dp),
+                        cornerRadius = 12.dp
+                    )
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
-                            contentDescription = if (isSaved) "Remove from library" else "Save to library",
-                            tint = if (isSaved) tokens.accent else tokens.fgPrimary,
-                            modifier = Modifier.size(15.dp)
+                        Text(
+                            text = playlist.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.fgPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isSaved) "Saved" else "Save",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isSaved) tokens.accent else tokens.fgPrimary
+                            text = "${playlist.tracks.size} songs",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.fgSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .clickable { onSave(playlist) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isSaved) "Remove ${playlist.title} from library" else "Save ${playlist.title} to library",
+                            tint = if (isSaved) tokens.accent else tokens.fgSecondary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accent)
+                            .clickable(enabled = playlist.tracks.isNotEmpty()) { onPlay(playlist) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaylistPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaylistPlaying) "Pause ${playlist.title}" else "Play ${playlist.title}",
+                            tint = tokens.onAccent,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(tokens.accent)
-                        .clickable(enabled = playlist.tracks.isNotEmpty(), onClick = onPlay),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause ${playlist.title}" else "Play ${playlist.title}",
-                        tint = tokens.onAccent,
-                        modifier = Modifier.size(20.dp)
+                if (index < playlists.lastIndex) {
+                    HorizontalDivider(
+                        color = dividerColor,
+                        modifier = Modifier.padding(horizontal = 14.dp)
                     )
                 }
             }
@@ -1119,7 +1220,7 @@ private fun TrackSquareCard(
     track: Track,
     isCurrent: Boolean,
     isPlaying: Boolean,
-    cardSize: androidx.compose.ui.unit.Dp = 136.dp,
+    cardSize: androidx.compose.ui.unit.Dp = 148.dp,
     onClick: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
@@ -1133,7 +1234,7 @@ private fun TrackSquareCard(
                 url = track.artworkUrl,
                 title = track.title,
                 size = cardSize,
-                cornerRadius = 14.dp,
+                cornerRadius = 16.dp,
                 source = track.source
             )
             if (isCurrent) {
@@ -1172,9 +1273,11 @@ private fun TrackSquareCard(
 private fun ArtistCircleItem(
     artistName: String,
     artworkUrl: String,
+    avatarSize: androidx.compose.ui.unit.Dp = 76.dp,
     onClick: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val borderColor = if (tokens.isDark) Color.White.copy(alpha = 0.14f) else tokens.hairlineDefault
     val initials = remember(artistName) {
         artistName.split(" ")
             .filter { it.isNotBlank() }
@@ -1195,33 +1298,40 @@ private fun ArtistCircleItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(88.dp)
+            .width(avatarSize + 6.dp)
             .clickable(onClick = onClick)
     ) {
-        if (artworkUrl.isNotBlank()) {
-            ShadeArtwork(
-                url = artworkUrl,
-                title = artistName,
-                size = 80.dp,
-                cornerRadius = 40.dp
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(80.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(gradientColors)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = initials,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+        Box(
+            modifier = Modifier
+                .size(avatarSize)
+                .clip(CircleShape)
+                .border(1.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (artworkUrl.isNotBlank()) {
+                ShadeArtwork(
+                    url = artworkUrl,
+                    title = artistName,
+                    size = avatarSize,
+                    cornerRadius = avatarSize / 2
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(gradientColors)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             text = artistName,
             style = MaterialTheme.typography.labelMedium,

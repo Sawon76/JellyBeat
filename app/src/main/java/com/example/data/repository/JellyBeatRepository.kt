@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.example.audio.ShortSongFilter
 import com.example.data.local.BlockedArtistEntity
+import com.example.data.local.CachedAutoPlaylist
+import com.example.data.local.GeneratedPlaylistCacheStore
 import com.example.data.local.LikedTrackEntity
 import com.example.data.local.LocalAudioScanner
 import com.example.data.local.OfflineStoragePaths
@@ -15,18 +17,25 @@ import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.PlayOrigin
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistTrackEntity
+import com.example.data.local.SearchHistoryStore
 import com.example.data.local.SmartPlaylistConfig
 import com.example.data.local.SmartPlaylistStore
 import com.example.data.local.ShadeDao
+import com.example.data.local.TrackMetadataEntity
+import com.example.data.local.UserSettings
+import com.example.data.local.toLanguageClassification
 import com.example.data.local.toLikedEntity
 import com.example.data.local.toTrack
 import com.example.data.remote.DownloadTaskState
 import com.example.data.remote.LrcLibClient
 import com.example.data.remote.MusicCatalogClient
 import com.example.data.remote.OfflineDownloadManager
+import com.example.model.LanguageClassification
+import com.example.model.LanguageSource
 import com.example.model.LyricLine
 import com.example.model.SyncedLyrics
 import com.example.model.Track
+import com.example.model.TrackLanguage
 import com.example.security.InputSanitizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -93,6 +102,9 @@ class ShadeRepository(
     private val downloadManager = OfflineDownloadManager.getInstance(context, dao)
     private val engagementStore = PlayEngagementStore(context)
     private val smartPlaylistStore = SmartPlaylistStore(context)
+    private val searchHistoryStore = SearchHistoryStore(context)
+    private val metadataEnricher = TrackMetadataEnricher(dao)
+    private val generatedPlaylistCache = GeneratedPlaylistCacheStore(context)
 
     val likedTracks: Flow<List<Track>> = dao.observeLikedTracks()
         .map { list -> list.map { it.toTrack() } }
@@ -154,6 +166,11 @@ class ShadeRepository(
 
     val blockedArtists: Flow<List<BlockedArtistEntity>> = dao.observeBlockedArtists()
         .distinctUntilChanged()
+
+    val trackMetadataMap: Flow<Map<String, TrackMetadataEntity>> = dao.observeAllTrackMetadata()
+        .map { list -> list.associateBy { it.trackId } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
     val listeningStats: Flow<ListeningStatsSummary> = dao.observePlayHistory().map { history ->
         if (history.isEmpty()) return@map ListeningStatsSummary()
@@ -301,6 +318,9 @@ class ShadeRepository(
     suspend fun fetchSimilarTracks(seedTrack: Track, limit: Int = 20): List<Track> =
         api.fetchSimilarTracks(seedTrack, limit)
 
+    suspend fun fetchRadioRelatedWithRetry(seedTrack: Track, limit: Int = 35): List<Track> =
+        api.fetchRadioRelatedWithRetry(seedTrack, limit)
+
     suspend fun fetchLyrics(track: Track): SyncedLyrics? = withContext(Dispatchers.IO) {
         val offline = dao.getDownloadedTrack(track.id)
         if (offline != null) {
@@ -336,16 +356,171 @@ class ShadeRepository(
         }
 
         val fetched = lyricsClient.fetchLyrics(track)
-        if (fetched != null && offline != null && offline.localLrcContent.isBlank() && !offline.lyricsInstrumental) {
-            dao.insertDownloadedTrack(
-                offline.copy(
-                    localLrcContent = OfflineDownloadManager.serializeLyrics(fetched),
-                    lyricsSynced = fetched.synced && fetched.lines.isNotEmpty(),
-                    lyricsInstrumental = fetched.instrumental
+        if (fetched != null) {
+            if (offline != null && offline.localLrcContent.isBlank() && !offline.lyricsInstrumental) {
+                dao.insertDownloadedTrack(
+                    offline.copy(
+                        localLrcContent = OfflineDownloadManager.serializeLyrics(fetched),
+                        lyricsSynced = fetched.synced && fetched.lines.isNotEmpty(),
+                        lyricsInstrumental = fetched.instrumental
+                    )
+                )
+            }
+            // Opportunistically classify & persist track language + mood/tempo/genre from freshly loaded lyrics
+            classifyAndPersistTrackLanguageFromLyrics(track, fetched)
+            runCatching { metadataEnricher.enrichTrackIfNeeded(track, lyrics = fetched) }
+        }
+        fetched
+    }
+
+    suspend fun getCachedAutoPlaylists(): Map<String, CachedAutoPlaylist> = withContext(Dispatchers.IO) {
+        generatedPlaylistCache.loadAll()
+    }
+
+    suspend fun saveCachedAutoPlaylists(entries: List<CachedAutoPlaylist>) = withContext(Dispatchers.IO) {
+        generatedPlaylistCache.saveAll(entries)
+    }
+
+    suspend fun enrichTrackMetadata(
+        track: Track,
+        lyrics: SyncedLyrics? = null,
+        forceRefresh: Boolean = false
+    ): TrackMetadataEntity = metadataEnricher.enrichTrackIfNeeded(track, lyrics = lyrics, forceRefresh = forceRefresh)
+
+    suspend fun buildRecommendationContext(
+        settings: UserSettings,
+        blockedArtistsLower: Set<String>,
+        nowMs: Long = System.currentTimeMillis()
+    ): RecommendationContext = withContext(Dispatchers.IO) {
+        RecommendationContext(
+            history = dao.getAllPlayHistorySnapshot(),
+            liked = dao.getAllLikedTracksSnapshot(),
+            playlistTracks = dao.getAllPlaylistTracksSnapshot(),
+            events = engagementStore.getAllEventsSnapshot(),
+            learningState = engagementStore.getLearningState(),
+            searchHistory = searchHistoryStore.loadAll(),
+            favoriteArtists = settings.favoriteArtists,
+            preferredLanguages = settings.preferredLanguages,
+            blockedArtists = blockedArtistsLower,
+            blockedTrackIds = settings.blockedSmartTrackIds,
+            skipExplicit = settings.skipExplicit,
+            hideShortSongs = settings.hideShortSongsEnabled,
+            minSongDurationMs = settings.minSongDurationMs,
+            trackMetadata = dao.getAllTrackMetadataSnapshot().associateBy { it.trackId },
+            nowMs = nowMs
+        )
+    }
+
+    suspend fun getTrackMetadataSnapshotMap(): Map<String, TrackMetadataEntity> = withContext(Dispatchers.IO) {
+        dao.getAllTrackMetadataSnapshot().associateBy { it.trackId }
+    }
+
+    suspend fun setManualTrackLanguage(track: Track, language: TrackLanguage) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val existing = dao.getTrackMetadata(track.id)
+        dao.upsertTrackMetadata(
+            (existing ?: TrackMetadataEntity(trackId = track.id)).copy(
+                language = language.code,
+                languageConfidence = 1.0f,
+                languageSource = LanguageSource.MANUAL.name,
+                manualOverrideAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun classifyAndCacheTrackLanguage(
+        track: Track,
+        fetchLyricsIfMissing: Boolean = false
+    ): Track = withContext(Dispatchers.IO) {
+        val existing = dao.getTrackMetadata(track.id)
+        if (existing != null) {
+            val stored = existing.toLanguageClassification()
+            if (stored.source == LanguageSource.MANUAL ||
+                (stored.language != TrackLanguage.UNKNOWN &&
+                    stored.confidence >= TrackLanguageClassifier.MIN_CONFIDENT_THRESHOLD)
+            ) {
+                return@withContext track.copy(
+                    language = stored.language,
+                    languageConfidence = stored.confidence,
+                    languageSource = stored.source
+                )
+            }
+        }
+
+        val offline = dao.getDownloadedTrack(track.id)
+        val cachedLyrics: SyncedLyrics? = when {
+            offline?.lyricsInstrumental == true -> SyncedLyrics(synced = false, instrumental = true, source = "OFFLINE")
+            !offline?.localLrcContent.isNullOrBlank() -> SyncedLyrics(
+                synced = offline?.lyricsSynced == true,
+                instrumental = false,
+                source = "OFFLINE",
+                plainText = offline?.localLrcContent.orEmpty()
+            )
+            else -> lyricsClient.getCachedLyrics(track) ?: if (fetchLyricsIfMissing) {
+                runCatching { lyricsClient.fetchLyrics(track) }.getOrNull()
+            } else {
+                null
+            }
+        }
+
+        val result = TrackLanguageClassifier.classify(
+            track = track,
+            manualOverride = null,
+            sourceMetadataLanguage = null,
+            lyrics = cachedLyrics,
+            rawLyricsText = offline?.localLrcContent
+        )
+
+        val now = System.currentTimeMillis()
+        val shouldWrite = existing == null ||
+            (LanguageSource.fromName(existing.languageSource) != LanguageSource.MANUAL &&
+                (result.language != TrackLanguage.fromCode(existing.language) ||
+                    result.confidence > existing.languageConfidence))
+        if (shouldWrite) {
+            dao.upsertTrackMetadata(
+                (existing ?: TrackMetadataEntity(trackId = track.id)).copy(
+                    language = result.language.code,
+                    languageConfidence = result.confidence,
+                    languageSource = result.source.name,
+                    updatedAt = now
                 )
             )
         }
-        fetched
+
+        track.copy(
+            language = result.language,
+            languageConfidence = result.confidence,
+            languageSource = result.source
+        )
+    }
+
+    private suspend fun classifyAndPersistTrackLanguageFromLyrics(track: Track, lyrics: SyncedLyrics) {
+        val existing = dao.getTrackMetadata(track.id)
+        if (existing != null && LanguageSource.fromName(existing.languageSource) == LanguageSource.MANUAL) {
+            return
+        }
+        val result = TrackLanguageClassifier.classify(track = track, lyrics = lyrics)
+        val now = System.currentTimeMillis()
+        dao.upsertTrackMetadata(
+            (existing ?: TrackMetadataEntity(trackId = track.id)).copy(
+                language = result.language.code,
+                languageConfidence = result.confidence,
+                languageSource = result.source.name,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun runLibraryLanguageMigration(
+        dryRun: Boolean = false,
+        fetchOnlineLyrics: Boolean = false
+    ): LanguageMigrationReport = withContext(Dispatchers.IO) {
+        val migration = LibraryLanguageMigration(
+            dao = dao,
+            lyricsLookup = if (fetchOnlineLyrics) { t -> lyricsClient.fetchLyrics(t) } else null
+        )
+        migration.run(dryRun = dryRun)
     }
 
     fun downloadTrack(

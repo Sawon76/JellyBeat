@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.audio.ShortSongFilter
 import com.example.audio.SmartSleepRules
 import com.example.model.EqPreset
+import com.example.model.TrackLanguage
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.AppIconPreset
 import com.example.ui.theme.ShadeThemePreset
@@ -55,6 +56,7 @@ data class UserSettings(
     val autoDownloadPlaylistCount: Int = 20,
     val autoDownloadedTrackIds: Set<String> = emptySet(),
     val favoriteArtists: List<String> = emptyList(),
+    val preferredLanguages: List<TrackLanguage> = emptyList(),
     val artistOnboardingCompleted: Boolean = false,
     val lastSmartDownloadSyncDayKey: String = "",
     val smartDownloadWifiOnly: Boolean = true,
@@ -110,6 +112,7 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_DOWNLOAD_PLAYLIST_COUNT = intPreferencesKey("auto_download_playlist_count")
         val AUTO_DOWNLOADED_TRACK_IDS = stringPreferencesKey("auto_downloaded_track_ids")
         val FAVORITE_ARTISTS = stringPreferencesKey("favorite_artists")
+        val PREFERRED_LANGUAGES = stringPreferencesKey("preferred_languages")
         val ARTIST_ONBOARDING_COMPLETED = booleanPreferencesKey("artist_onboarding_completed")
         val LAST_SMART_DOWNLOAD_SYNC_DAY_KEY = stringPreferencesKey("last_smart_download_sync_day_key")
         val SMART_DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("smart_download_wifi_only")
@@ -183,6 +186,14 @@ class PreferencesRepository(private val context: Context) {
                 ?.map { it.trim() }
                 ?.filter { it.isNotEmpty() }
                 ?.distinctBy { it.lowercase() }
+                ?: emptyList(),
+            preferredLanguages = prefs[Keys.PREFERRED_LANGUAGES]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.map { TrackLanguage.fromCode(it) }
+                ?.filter { it != TrackLanguage.UNKNOWN }
+                ?.distinct()
                 ?: emptyList(),
             artistOnboardingCompleted = prefs[Keys.ARTIST_ONBOARDING_COMPLETED] ?: false,
             lastSmartDownloadSyncDayKey = prefs[Keys.LAST_SMART_DOWNLOAD_SYNC_DAY_KEY] ?: "",
@@ -582,6 +593,13 @@ class PreferencesRepository(private val context: Context) {
             .distinctBy { it.lowercase() }
         context.shadeDataStore.edit {
             it[Keys.FAVORITE_ARTISTS] = cleaned.joinToString("||")
+        }
+    }
+
+    suspend fun setPreferredLanguages(languages: List<TrackLanguage>) {
+        val cleaned = languages.filter { it != TrackLanguage.UNKNOWN }.distinct()
+        context.shadeDataStore.edit {
+            it[Keys.PREFERRED_LANGUAGES] = cleaned.joinToString(",") { lang -> lang.code }
         }
     }
 

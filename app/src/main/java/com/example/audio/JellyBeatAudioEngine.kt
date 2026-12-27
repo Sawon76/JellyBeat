@@ -2015,6 +2015,46 @@ class ShadeAudioEngine private constructor(
     }
 
     /**
+     * Plays [seedTrack] from Search immediately with ONLY that song (plus any previously
+     * user-queued PLAY_NEXT / USER_QUEUE tracks preserved right after it), clearing all old
+     * auto-suggested / context tracks from prior sessions.
+     */
+    fun playSearchSeedPreservingManualQueue(
+        seedTrack: Track,
+        sourceLabel: String = "Search Radio"
+    ) {
+        if (smartSleepFinishingLastSong) {
+            clearSmartSleep(restoreNormalPlayback = false)
+        }
+        _unplayableTrackIds.update { it - seedTrack.id }
+        prefetchedStreams.remove(seedTrack.id)
+
+        val cleanSeed = sanitizeForQueue(seedTrack)
+        val qState = queueManager.setSearchSeedPreservingManualQueue(cleanSeed, sourceLabel = sourceLabel)
+        plannedShuffleNextIndex = null
+        clearStandbyPreloadIfIdle()
+        _positionMs.value = 0L
+        _state.update {
+            it.copy(
+                queue = qState.tracks,
+                currentIndex = qState.currentIndex,
+                currentTrack = cleanSeed,
+                durationMs = cleanSeed.durationMs,
+                shuffleEnabled = qState.shuffleEnabled,
+                repeatMode = qState.repeatMode,
+                isBuffering = true,
+                statusMessage = null,
+                errorMessage = null
+            )
+        }
+        prepareAndPlayTrack(cleanSeed, resetFailedProviders = true)
+        if (!isApplyingRemoteSync) {
+            wasLocallyInterrupted = false
+            listenTogetherBridge?.onUserSelectTrack(cleanSeed, 0L, isPlaying = true)
+        }
+    }
+
+    /**
      * Appends auto-suggested / similar tracks for [anchorTrackId] to the tail of the queue
      * without disturbing any user-added PLAY_NEXT / USER_QUEUE tracks.
      */

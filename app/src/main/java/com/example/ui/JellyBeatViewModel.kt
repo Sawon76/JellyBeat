@@ -12,6 +12,7 @@ import com.example.audio.QueueRemovalUndo
 import com.example.audio.QueueState
 import com.example.audio.ShadeAudioEngine
 import com.example.data.local.BlockedArtistEntity
+import com.example.data.local.CachedAutoPlaylist
 import com.example.audio.ShortSongFilter
 import com.example.data.local.CacheMaintenanceManager
 import com.example.data.local.PlayOrigin
@@ -23,16 +24,25 @@ import com.example.data.local.ShadeDatabase
 import com.example.data.local.SmartPlaylistConfig
 import com.example.data.local.SmartPlaylistSize
 import com.example.data.local.SmartTimeWindow
+import com.example.data.local.TrackMetadataEntity
 import com.example.data.local.UserSettings
+import com.example.data.local.toLanguageClassification
 import com.example.data.local.toTrack
 import com.example.data.remote.DownloadTaskState
 import com.example.data.remote.RuntimeComponentsManager
 import com.example.data.remote.SmartDownloadBlockReason
 import com.example.data.remote.SmartDownloadDeviceGuard
 import com.example.data.repository.ArtistSuggestion
+import com.example.data.repository.AutoPlaylistCatalogGenerator
+import com.example.data.repository.AutoplayQueueFilter
 import com.example.data.repository.DayTimeSlot
 import com.example.data.repository.ListeningStatsSummary
 import com.example.data.repository.OfflineSearchEngine
+import com.example.data.repository.PlaylistOverlapTracker
+import com.example.data.repository.RecommendationCandidate
+import com.example.data.repository.RecommendationConfig
+import com.example.data.repository.RecommendationEngine
+import com.example.data.repository.RecommendationRequest
 import com.example.data.repository.SearchAlbumResult
 import com.example.data.repository.SearchArtistResult
 import com.example.data.repository.SearchFilterChip
@@ -45,10 +55,14 @@ import com.example.data.repository.SmartPlaylistPreview
 import com.example.data.repository.SmartPlaylistPreviewTrack
 import com.example.data.repository.SuggestedPlaylist
 import com.example.data.repository.TasteRecommendationEngine
+import com.example.data.repository.TrackLanguageClassifier
 import com.example.data.repository.UserTasteProfile
 import com.example.model.EqPreset
+import com.example.model.LanguageClassification
+import com.example.model.LanguageSource
 import com.example.model.SyncedLyrics
 import com.example.model.Track
+import com.example.model.TrackLanguage
 import com.example.model.TrackSource
 import com.example.security.InputSanitizer
 import com.example.ui.theme.AccentPreset
@@ -201,6 +215,9 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     val blockedArtists: StateFlow<List<BlockedArtistEntity>> = repository.blockedArtists.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val trackMetadata: StateFlow<Map<String, TrackMetadataEntity>> = repository.trackMetadataMap.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap()
+    )
 
     private val audioEngine = ShadeAudioEngine.getInstance(application)
     private val listenTogetherManager = com.example.audio.ListenTogetherManager.getInstance(application)
@@ -307,6 +324,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     private var lyricsJob: Job? = null
     private var similarQueueJob: Job? = null
     private var topUpQueueJob: Job? = null
+    private val sessionPlayedTrackIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     private var updateDownloadJob: Job? = null
     private var homeFeedJob: Job? = null
     private var autoDownloadSyncJob: Job? = null
@@ -382,6 +400,13 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
             activeTrackedOrigin = resolvedOrigin
             activeTrackedDurationMs = track.durationMs
             activeTrackedFinalized = false
+            synchronized(sessionPlayedTrackIds) {
+                sessionPlayedTrackIds.add(track.id)
+                if (sessionPlayedTrackIds.size > 150) {
+                    val iter = sessionPlayedTrackIds.iterator()
+                    if (iter.hasNext()) { iter.next(); iter.remove() }
+                }
+            }
 
             viewModelScope.launch(Dispatchers.IO) {
                 val isPrivate = settings.value.privateSession
@@ -428,6 +453,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         resolveFirstInstallOnboarding(application)
         syncDownloadPlaylistsOnStartup()
         loadAndRefreshSmartPlaylistsOnStartup()
+        scheduleLibraryLanguageMigrationOnStartup()
         scheduleCacheMaintenanceOnStartup(application)
         RuntimeComponentsManager.getInstance(application).startBackgroundSync()
         loadHomeFeed()
@@ -763,6 +789,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         homeFeedJob = viewModelScope.launch(Dispatchers.Default) {
             val timeSlot = DayTimeSlot.fromHour()
             val currentPrefs = prefs.settings.first()
+            val cachedAutoPlaylists = repository.getCachedAutoPlaylists().values.map { it.playlist }
             val taste = repository.getTasteProfile(timeSlot, currentPrefs.favoriteArtists)
             val meta = TasteRecommendationEngine.buildDaylistMetadata(timeSlot, taste)
 
@@ -772,7 +799,8 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                     daylistTitle = meta.title,
                     daylistSubtitle = meta.subtitle,
                     daylistBadge = meta.badgeText,
-                    isLoading = if (silent && it.shelves.isNotEmpty()) false else true,
+                    suggestedPlaylists = it.suggestedPlaylists.ifEmpty { cachedAutoPlaylists },
+                    isLoading = if ((silent || cachedAutoPlaylists.isNotEmpty()) && it.shelves.isNotEmpty()) false else true,
                     errorMessage = null
                 )
             }
@@ -1065,6 +1093,46 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
      * Also removes it from Home/Suggested Playlists immediately, removes it from [removeFromPlaylistId]
      * if provided, and skips to the next song if it is currently playing.
      */
+    fun reportWrongTrackLanguage(track: Track, language: TrackLanguage) {
+        viewModelScope.launch {
+            repository.setManualTrackLanguage(track, language)
+            // Immediately enforce hard language filter on any open language playlists
+            _homeState.update { home ->
+                val updatedPlaylists = home.suggestedPlaylists.mapNotNull { pl ->
+                    val reqLang = pl.requiredLanguage
+                    if (reqLang == null) {
+                        pl
+                    } else if (language != reqLang) {
+                        val kept = pl.tracks.filterNot { it.id == track.id }
+                        if (kept.isEmpty()) null else pl.copy(tracks = kept)
+                    } else {
+                        pl.copy(
+                            tracks = pl.tracks.map { t ->
+                                if (t.id == track.id) {
+                                    t.copy(
+                                        language = language,
+                                        languageConfidence = 1.0f,
+                                        languageSource = LanguageSource.MANUAL
+                                    )
+                                } else t
+                            }
+                        )
+                    }
+                }
+                home.copy(suggestedPlaylists = updatedPlaylists)
+            }
+            showToast("Language set to ${language.displayName} for \"${track.title}\"")
+        }
+    }
+
+    private fun scheduleLibraryLanguageMigrationOnStartup() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.runLibraryLanguageMigration(dryRun = false, fetchOnlineLyrics = false)
+            }
+        }
+    }
+
     fun dislikeTrack(track: Track, removeFromPlaylistId: Long? = null) {
         viewModelScope.launch {
             prefs.blockSmartTrack(track.id, track.title, track.artist, track.artworkUrl)
@@ -1252,12 +1320,17 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playSearchSong(track: Track, resultList: List<Track>) {
         recordSearchHistoryIfAllowed(_searchState.value.query, _searchState.value.selectedFilter)
-        val queue = if (settings.value.playSearchFromResults && resultList.isNotEmpty()) {
-            resultList
-        } else {
-            listOf(track)
+        pendingOriginTrackId = track.id
+        pendingOrigin = PlayOrigin.SEARCH
+        artistPlayJob?.cancel()
+        similarQueueJob?.cancel()
+        topUpQueueJob?.cancel()
+        // Start playback immediately with ONLY the tapped song (preserving any manually queued
+        // PLAY_NEXT / USER_QUEUE tracks ahead of incoming auto-added radio recommendations).
+        audioEngine.playSearchSeedPreservingManualQueue(track, sourceLabel = "Search Radio")
+        if (track.source == TrackSource.MUSIC_CATALOG) {
+            buildSimilarQueueForTrack(track)
         }
-        playTrack(track, queue, PlayOrigin.SEARCH)
     }
 
     private suspend fun executeSearch(query: String, saveToHistory: Boolean) {
@@ -1491,42 +1564,102 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.playQueue(contextQueue, startIndex = startIdx, userInitiated = true)
     }
 
+    private suspend fun resolveFilteredAutoplayTracks(
+        seedTrack: Track,
+        targetCount: Int,
+        existingQueueTracks: List<Track>
+    ): List<Track> {
+        val disliked = settings.value.blockedSmartTrackIds
+        val blockedArtistSet = blockedArtists.value.map { it.artistNameLower }.toSet()
+        val preferOffline = settings.value.dataSaverEnabled
+        val metaMap = repository.getTrackMetadataSnapshotMap()
+        val seedMeta = metaMap[seedTrack.id]
+        val seedLang = seedMeta?.let { TrackLanguage.fromCode(it.language) }
+            ?.takeIf { it != TrackLanguage.UNKNOWN }
+            ?: seedTrack.language
+
+        val sessionSnapshot = synchronized(sessionPlayedTrackIds) { sessionPlayedTrackIds.toSet() }
+
+        // Priority 1: Native YouTube Music Radio endpoint (with automatic retry, never title search)
+        val rawCandidates: List<Track> = if (preferOffline || seedTrack.source == TrackSource.LOCAL_FILE) {
+            val localPool = filterAllowed(downloadedTracks.value + localTracks.value)
+            AutoplayQueueFilter.rankFallbackCandidates(
+                seedTrack = seedTrack,
+                fallbackPool = localPool,
+                trackMetadata = metaMap
+            )
+        } else {
+            val radio = filterAllowed(repository.fetchRadioRelatedWithRetry(seedTrack, limit = 35))
+            if (radio.isNotEmpty()) {
+                radio
+            } else {
+                // Priority 2 Fallback: Same artist catalog (NEVER title search!) + user library ranked by
+                // artist, related artists, language, genre, mood, and era.
+                val primaryArtist = TasteRecommendationEngine.extractArtists(seedTrack.artist).firstOrNull().orEmpty()
+                val artistCatalog = if (primaryArtist.isNotBlank() &&
+                    !primaryArtist.equals("Unknown Artist", ignoreCase = true)
+                ) {
+                    runCatching { filterAllowed(repository.searchMusic(primaryArtist, 18)) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val libraryPool = filterAllowed(
+                    likedTracks.value + downloadedTracks.value + recentHistory.value + localTracks.value
+                )
+                AutoplayQueueFilter.rankFallbackCandidates(
+                    seedTrack = seedTrack,
+                    fallbackPool = (artistCatalog + libraryPool).distinctBy { it.id },
+                    relatedArtists = settings.value.favoriteArtists.toSet(),
+                    trackMetadata = metaMap
+                )
+            }
+        }
+
+        return AutoplayQueueFilter.filterAndOrderCandidates(
+            seedTrack = seedTrack,
+            candidates = rawCandidates,
+            existingQueueTracks = existingQueueTracks,
+            sessionPlayedIds = sessionSnapshot,
+            dislikedTrackIds = disliked,
+            blockedArtists = blockedArtistSet,
+            seedLanguage = seedLang,
+            trackMetadata = metaMap,
+            targetCount = targetCount,
+            maxConsecutiveArtist = 2
+        )
+    }
+
     private fun buildSimilarQueueForTrack(seedTrack: Track) {
         similarQueueJob?.cancel()
+        topUpQueueJob?.cancel()
         similarQueueJob = viewModelScope.launch {
-            val disliked = settings.value.blockedSmartTrackIds
-            val blockedArtistSet = blockedArtists.value.map { it.artistNameLower }.toSet()
-            val offlineIds = downloadedTrackIds.value
-            val preferOffline = settings.value.dataSaverEnabled
+            runCatching {
+                val disliked = settings.value.blockedSmartTrackIds
+                val blockedArtistSet = blockedArtists.value.map { it.artistNameLower }.toSet()
+                val offlineIds = downloadedTrackIds.value
+                val existingQueue = playback.value.queue
 
-            val similar = if (preferOffline) {
-                val localAndDownloaded = filterAllowed(downloadedTracks.value + localTracks.value)
-                    .filterNot { it.id == seedTrack.id }
-                if (localAndDownloaded.size >= 6) {
-                    localAndDownloaded.shuffled().take(16)
-                } else {
-                    filterAllowed(repository.fetchSimilarTracks(seedTrack, 16))
-                }
-            } else {
-                filterAllowed(repository.fetchSimilarTracks(seedTrack, 20))
-            }
-            if (similar.isEmpty()) return@launch
-            val currentPlayback = playback.value
-            when {
-                currentPlayback.currentTrack?.id == seedTrack.id -> {
-                    audioEngine.replaceUpcomingQueue(
-                        anchorTrackId = seedTrack.id,
-                        upcomingTracks = similar,
-                        dislikedTrackIds = disliked,
-                        blockedArtistNames = blockedArtistSet,
-                        offlineOnly = false,
-                        availableOfflineTrackIds = offlineIds
-                    )
-                }
-                currentPlayback.currentTrack == null -> {
-                    // Seed track was unplayable and disappeared before similar tracks arrived —
-                    // start playing similar tracks automatically with zero warnings.
-                    audioEngine.playQueue(similar, startIndex = 0, userInitiated = false)
+                val similar = resolveFilteredAutoplayTracks(
+                    seedTrack = seedTrack,
+                    targetCount = 20,
+                    existingQueueTracks = existingQueue
+                )
+                if (similar.isEmpty()) return@runCatching
+                val currentPlayback = playback.value
+                when {
+                    currentPlayback.currentTrack?.id == seedTrack.id -> {
+                        audioEngine.replaceUpcomingQueue(
+                            anchorTrackId = seedTrack.id,
+                            upcomingTracks = similar,
+                            dislikedTrackIds = disliked,
+                            blockedArtistNames = blockedArtistSet,
+                            offlineOnly = false,
+                            availableOfflineTrackIds = offlineIds
+                        )
+                    }
+                    currentPlayback.currentTrack == null -> {
+                        audioEngine.playQueue(similar, startIndex = 0, userInitiated = false)
+                    }
                 }
             }
         }
@@ -1535,7 +1668,8 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     private fun maybeTopUpSimilarQueue(currentTrack: Track) {
         val state = playback.value
         val remainingUpcoming = (state.queue.size - 1 - state.currentIndex).coerceAtLeast(0)
-        if (remainingUpcoming >= 4 || topUpQueueJob?.isActive == true) return
+        // Fetch more recommendations when 3 or fewer upcoming tracks remain
+        if (remainingUpcoming > 3 || topUpQueueJob?.isActive == true) return
 
         val disliked = settings.value.blockedSmartTrackIds
         val blockedArtistSet = blockedArtists.value.map { it.artistNameLower }.toSet()
@@ -1543,31 +1677,41 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         val preferOffline = settings.value.dataSaverEnabled
 
         topUpQueueJob = viewModelScope.launch {
-            val moreSimilar = if (preferOffline || currentTrack.source == TrackSource.LOCAL_FILE) {
-                filterAllowed(downloadedTracks.value + localTracks.value)
-                    .filterNot { it.id == currentTrack.id }
-                    .shuffled()
-                    .take(12)
-            } else {
-                filterAllowed(repository.fetchSimilarTracks(currentTrack, 16))
-            }
-            if (moreSimilar.isNotEmpty()) {
-                audioEngine.appendUpcomingTracks(
-                    tracks = moreSimilar,
-                    dislikedTrackIds = disliked,
-                    blockedArtistNames = blockedArtistSet,
-                    offlineOnly = preferOffline && currentTrack.source == TrackSource.LOCAL_FILE,
-                    availableOfflineTrackIds = offlineIds
+            runCatching {
+                val moreSimilar = resolveFilteredAutoplayTracks(
+                    seedTrack = currentTrack,
+                    targetCount = 20,
+                    existingQueueTracks = playback.value.queue
                 )
+                if (moreSimilar.isNotEmpty()) {
+                    audioEngine.appendUpcomingTracks(
+                        tracks = moreSimilar,
+                        dislikedTrackIds = disliked,
+                        blockedArtistNames = blockedArtistSet,
+                        offlineOnly = preferOffline && currentTrack.source == TrackSource.LOCAL_FILE,
+                        availableOfflineTrackIds = offlineIds
+                    )
+                }
             }
         }
     }
 
     fun startSimilarMix(seedTrack: Track) {
         viewModelScope.launch {
-            val related = filterAllowed(repository.fetchSimilarTracks(seedTrack, 20))
-            val combined = (listOf(seedTrack) + related).distinctBy { it.id }
-            audioEngine.playQueue(combined, startIndex = 0, userInitiated = true, sourceLabel = "Mix: ${seedTrack.title}")
+            val related = repository.fetchSimilarTracks(seedTrack, 30)
+            val currentSettings = prefs.settings.first()
+            val blockedLower = blockedArtists.value.mapTo(HashSet()) { it.artistNameLower }
+            val recContext = repository.buildRecommendationContext(currentSettings, blockedLower)
+            val candidates = related.mapIndexed { idx, track ->
+                RecommendationCandidate(
+                    track = track,
+                    similarityScore = (1.0 - idx.toDouble() / (related.size + 1)).coerceIn(0.1, 1.0)
+                )
+            }
+            val radioResult = AutoPlaylistCatalogGenerator(RecommendationConfig.DEFAULT)
+                .generateSongRadio(seedTrack, candidates, recContext)
+            val combined = (listOf(seedTrack) + radioResult.tracks.map { it.track }).distinctBy { it.id }
+            audioEngine.playQueue(combined, startIndex = 0, userInitiated = true, sourceLabel = "Song Radio: ${seedTrack.title}")
         }
     }
 
@@ -2417,18 +2561,24 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     ): List<SuggestedPlaylist> = coroutineScope {
         val history = repository.getPlayHistorySnapshot()
         val liked = repository.getLikedTracksSnapshot()
+        val blockedLower = blockedArtists.value.mapTo(HashSet()) { it.artistNameLower }
+        val recContext = repository.buildRecommendationContext(currentSettings, blockedLower)
+        val trackMetaMap = recContext.trackMetadata
+        val existingCache = repository.getCachedAutoPlaylists()
+
         val hasOneDay = TasteRecommendationEngine.hasOneDayElapsedSinceFirstPlay(
             firstPlayMs = currentSettings.firstPlayTimestampMs,
             history = history,
             liked = liked
         )
         val hasSelectedArtists = currentSettings.favoriteArtists.isNotEmpty()
-        if (!hasOneDay && !hasSelectedArtists) {
+        if (!hasOneDay && !hasSelectedArtists && existingCache.isEmpty()) {
             return@coroutineScope emptyList()
         }
 
         val todayKey = TasteRecommendationEngine.todayDayKey()
         val daySeed = TasteRecommendationEngine.dailySeed() + seed
+        val forceRefresh = seed > 0
 
         val artistSpecs = TasteRecommendationEngine.buildArtistPlaylistSpecs(
             favoriteArtists = currentSettings.favoriteArtists,
@@ -2440,42 +2590,98 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                 history = history,
                 liked = liked,
                 taste = taste,
-                daySeed = daySeed
+                daySeed = daySeed,
+                trackMetadata = trackMetaMap
             )
         } else {
             emptyList()
         }
         val specs = (artistSpecs + dailySpecs).distinctBy { it.id }
 
-        val resolved = specs.map { spec ->
+        // Gather external candidate tracks in parallel (gracefully yields empty list when offline)
+        val fetchedCandidates = specs.map { spec ->
             async {
                 val similar = if (spec.useSimilarFromTopSeed && spec.seedTracks.isNotEmpty()) {
-                    runCatching { repository.fetchSimilarTracks(spec.seedTracks.first(), 10) }
+                    runCatching { repository.fetchSimilarTracks(spec.seedTracks.first(), 15) }
                         .getOrDefault(emptyList())
                 } else {
                     emptyList()
                 }
-                val queried = repository.fetchInterleavedTracks(
-                    queries = spec.queries,
-                    perQueryLimit = 7,
-                    totalLimit = 14
-                )
-                val merged = (filterAllowed(spec.seedTracks) + filterAllowed(similar) + filterAllowed(queried))
-                    .distinctBy { it.id }
-                    .take(16)
-                if (merged.isNotEmpty()) {
-                    SuggestedPlaylist(
-                        id = spec.id,
-                        title = spec.title,
-                        subtitle = spec.subtitle,
-                        categoryTag = spec.categoryTag,
-                        tracks = merged
+                val queried = runCatching {
+                    repository.fetchInterleavedTracks(
+                        queries = spec.queries,
+                        perQueryLimit = if (spec.requiredLanguage != null) 14 else 10,
+                        totalLimit = if (spec.requiredLanguage != null) 35 else 25
                     )
+                }.getOrDefault(emptyList())
+
+                val rawAll = (spec.seedTracks + similar + queried).distinctBy { it.id }
+                val classifiedTracks = if (spec.requiredLanguage != null) {
+                    rawAll.map { candidate ->
+                        async {
+                            val cached = trackMetaMap[candidate.id]
+                            if (cached != null) {
+                                val cls = cached.toLanguageClassification()
+                                if (cls.source == LanguageSource.MANUAL ||
+                                    (cls.language != TrackLanguage.UNKNOWN &&
+                                        cls.confidence >= TrackLanguageClassifier.MIN_CONFIDENT_THRESHOLD)
+                                ) {
+                                    candidate.copy(
+                                        language = cls.language,
+                                        languageConfidence = cls.confidence,
+                                        languageSource = cls.source
+                                    )
+                                } else {
+                                    kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                                        repository.classifyAndCacheTrackLanguage(candidate, fetchLyricsIfMissing = true)
+                                    } ?: candidate
+                                }
+                            } else {
+                                kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                                    repository.classifyAndCacheTrackLanguage(candidate, fetchLyricsIfMissing = true)
+                                } ?: candidate
+                            }
+                        }
+                    }.awaitAll()
                 } else {
-                    null
+                    rawAll
+                }
+
+                val similarIds = similar.mapIndexed { idx, t -> t.id to (1.0 - idx.toDouble() / (similar.size + 1)) }.toMap()
+                classifiedTracks.mapIndexed { idx, t ->
+                    RecommendationCandidate(
+                        track = t,
+                        similarityScore = similarIds[t.id] ?: 0.0,
+                        popularityScore = if (spec.id == "trending_popular_mix") {
+                            (1.0 - idx.toDouble() / (classifiedTracks.size + 1)).coerceIn(0.1, 1.0)
+                        } else 0.0
+                    )
                 }
             }
-        }.awaitAll().filterNotNull()
+        }.awaitAll().flatten().distinctBy { it.track.id }
+
+        val generator = AutoPlaylistCatalogGenerator(RecommendationConfig.DEFAULT)
+        val generated = generator.generateAll(
+            context = recContext,
+            candidatePool = fetchedCandidates,
+            existingCache = existingCache,
+            forceRefresh = forceRefresh
+        )
+
+        if (generated.isNotEmpty()) {
+            repository.saveCachedAutoPlaylists(
+                generated.map { g ->
+                    CachedAutoPlaylist(
+                        playlist = g.playlist,
+                        cadence = g.cadence,
+                        periodKey = g.periodKey,
+                        generatedAtMs = g.generatedAtMs
+                    )
+                }
+            )
+        }
+
+        val resolved = generated.map { it.playlist }
 
         if (resolved.isNotEmpty() && currentSettings.lastSuggestedDayKey != todayKey) {
             prefs.setLastSuggestedDayKey(todayKey)

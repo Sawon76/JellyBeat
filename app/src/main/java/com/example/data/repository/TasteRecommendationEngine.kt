@@ -7,8 +7,12 @@ import com.example.data.local.PlayHistoryEntity
 import com.example.data.local.PlayOrigin
 import com.example.data.local.PlaylistTrackEntity
 import com.example.data.local.SmartDownloadLearningState
+import com.example.data.local.TrackMetadataEntity
+import com.example.data.local.toLanguageClassification
 import com.example.data.local.toTrack
+import com.example.model.LanguageClassification
 import com.example.model.Track
+import com.example.model.TrackLanguage
 import com.example.model.TrackSource
 import java.util.Calendar
 import java.util.Locale
@@ -453,36 +457,36 @@ object TasteRecommendationEngine {
         return history.any { (nowMs - it.playedAt) >= oneDayMs }
     }
 
-    fun detectLanguage(track: Track): String {
-        val text = "${track.title} ${track.artist} ${track.album} ${track.genre}"
-        val lower = text.lowercase(Locale.ROOT)
-        if (text.any { it in '\u0980'..'\u09FF' } ||
-            listOf(
-                "bangla", "bengali", "dhaka", "kolkata", "tahsan", "arnob",
-                "artcell", "warfaze", "pritom", "minar", "habib", "shironamhin",
-                "anupam roy", "james", "imran", "coke studio bangla", "fossils",
-                "bappa", "nancy", "kona", "hridoy khan", "fuad"
-            ).any { it in lower }
-        ) {
-            return "Bangla"
+    /**
+     * Classifies a track's language using [TrackLanguageClassifier] (never guessing from artist
+     * name alone and never defaulting Latin script to English).
+     */
+    fun detectLanguage(
+        track: Track,
+        metadata: TrackMetadataEntity? = null
+    ): String {
+        val classification = resolveLanguageClassification(track, metadata)
+        return classification.language.displayName
+    }
+
+    fun resolveLanguageClassification(
+        track: Track,
+        metadata: TrackMetadataEntity? = null
+    ): LanguageClassification {
+        if (metadata != null) {
+            val stored = metadata.toLanguageClassification()
+            if (stored.language != TrackLanguage.UNKNOWN || stored.source == com.example.model.LanguageSource.MANUAL) {
+                return stored
+            }
         }
-        if (text.any { it in '\u0A00'..'\u0A7F' } ||
-            listOf("punjabi", "diljit", "karan aujla", "ap dhillon", "sidhu", "shubh", "guru randhawa")
-                .any { it in lower }
-        ) {
-            return "Punjabi"
+        if (track.language != TrackLanguage.UNKNOWN || track.languageSource == com.example.model.LanguageSource.MANUAL) {
+            return LanguageClassification(
+                language = track.language,
+                confidence = track.languageConfidence,
+                source = track.languageSource
+            )
         }
-        if (text.any { it in '\u0900'..'\u097F' } ||
-            listOf(
-                "hindi", "bollywood", "arijit", "pritam", "shreya ghoshal",
-                "atif aslam", "jubin", "vishal mishra", "a r rahman", "ar rahman",
-                "mohit chauhan", "anuv jain", "darshan raval", "aditya rikhari",
-                "sonu nigam", "kk", "armaan malik", "neha kakkar"
-            ).any { it in lower }
-        ) {
-            return "Hindi"
-        }
-        return "English"
+        return TrackLanguageClassifier.classify(track)
     }
 
     fun classifyMood(track: Track): String? {
@@ -561,17 +565,35 @@ object TasteRecommendationEngine {
         history: List<PlayHistoryEntity>,
         liked: List<LikedTrackEntity>,
         taste: UserTasteProfile,
-        daySeed: Int
+        daySeed: Int,
+        trackMetadata: Map<String, TrackMetadataEntity> = emptyMap()
     ): List<SuggestedPlaylistSpec> {
         val userTracks = (liked.map { it.toTrack() } + history.map { it.toTrack() })
             .filter { it.source == TrackSource.MUSIC_CATALOG }
             .distinctBy { it.id }
 
-        val langCounts = userTracks.groupingBy { detectLanguage(it) }.eachCount()
-        val topLanguages = langCounts.entries
+        val classifiedUserTracks = userTracks.map { track ->
+            val cls = resolveLanguageClassification(track, trackMetadata[track.id])
+            track.copy(
+                language = cls.language,
+                languageConfidence = cls.confidence,
+                languageSource = cls.source
+            ) to cls
+        }
+
+        // Only count confident, supported playlist languages (UNKNOWN / low-confidence are excluded)
+        val langCounts = classifiedUserTracks
+            .filter { (_, cls) ->
+                cls.language.isPlaylistLanguage &&
+                    TrackLanguageClassifier.matchesLanguageHardFilter(cls, cls.language)
+            }
+            .groupingBy { (_, cls) -> cls.language }
+            .eachCount()
+
+        val orderedLanguages = langCounts.entries
             .sortedByDescending { it.value }
             .map { it.key }
-            .ifEmpty { listOf("Bangla", "Hindi") }
+            .ifEmpty { TrackLanguage.playlistLanguages }
 
         val specs = mutableListOf<SuggestedPlaylistSpec>()
 
@@ -592,11 +614,15 @@ object TasteRecommendationEngine {
             useSimilarFromTopSeed = true
         )
 
-        // 2. Language-based playlists (up to 2 primary languages detected from user's taste)
-        topLanguages.take(2).forEach { lang ->
-            val langUserTracks = userTracks.filter { detectLanguage(it) == lang }.take(5)
+        // 2. Language-based playlists (HARD filter: English, Hindi, Bangla; never cross-filled)
+        val targetLanguages = (orderedLanguages + TrackLanguage.playlistLanguages).distinct()
+        targetLanguages.forEach { lang ->
+            val langUserTracks = classifiedUserTracks
+                .filter { (_, cls) -> TrackLanguageClassifier.matchesLanguageHardFilter(cls, lang) }
+                .map { it.first }
+                .take(8)
             val langQueries = when (lang) {
-                "Bangla" -> rotateList(
+                TrackLanguage.BANGLA -> rotateList(
                     listOf(
                         "Bangla hit songs" to "IN",
                         "Coke Studio Bangla" to "IN",
@@ -605,7 +631,7 @@ object TasteRecommendationEngine {
                     ),
                     daySeed
                 ).take(3)
-                "Hindi" -> rotateList(
+                TrackLanguage.HINDI -> rotateList(
                     listOf(
                         "Bollywood romantic hits" to "IN",
                         "Arijit Singh Pritam Hindi" to "IN",
@@ -614,36 +640,32 @@ object TasteRecommendationEngine {
                     ),
                     daySeed
                 ).take(3)
-                "Punjabi" -> rotateList(
-                    listOf(
-                        "Diljit Dosanjh Punjabi hits" to "IN",
-                        "Karan Aujla Shubh" to "IN",
-                        "Trending Punjabi songs" to "IN"
-                    ),
-                    daySeed
-                ).take(3)
-                else -> rotateList(
+                TrackLanguage.ENGLISH -> rotateList(
                     listOf(
                         "Top English pop hits" to "US",
-                        "Indie chill English" to "US",
-                        "Global top tracks" to "US"
+                        "English acoustic indie hits" to "US",
+                        "Billboard hot 100 songs" to "US"
                     ),
                     daySeed
                 ).take(3)
+                else -> emptyList()
             }
-            specs += SuggestedPlaylistSpec(
-                id = "lang_${lang.lowercase(Locale.ROOT)}",
-                title = "$lang Favorites",
-                subtitle = "Curated $lang songs tailored to your daily taste",
-                categoryTag = lang.uppercase(Locale.ROOT),
-                seedTracks = langUserTracks,
-                queries = langQueries,
-                useSimilarFromTopSeed = langUserTracks.isNotEmpty()
-            )
+            if (langQueries.isNotEmpty()) {
+                specs += SuggestedPlaylistSpec(
+                    id = "lang_${lang.code}",
+                    title = "${lang.displayName} Favorites",
+                    subtitle = "Verified ${lang.displayName} songs tailored to your taste",
+                    categoryTag = lang.displayName.uppercase(Locale.ROOT),
+                    seedTracks = langUserTracks,
+                    queries = langQueries,
+                    useSimilarFromTopSeed = langUserTracks.isNotEmpty(),
+                    requiredLanguage = lang
+                )
+            }
         }
 
         // 3. Mood & Genre playlists (Calm, Dance, Cheer Up)
-        val primaryLang = topLanguages.firstOrNull() ?: "Bangla"
+        val primaryLang = orderedLanguages.firstOrNull()?.displayName ?: TrackLanguage.BANGLA.displayName
         val moodDefinitions = listOf(
             Triple(
                 "Calm",
@@ -1213,7 +1235,8 @@ data class SuggestedPlaylistSpec(
     val categoryTag: String,
     val seedTracks: List<Track>,
     val queries: List<Pair<String, String?>>,
-    val useSimilarFromTopSeed: Boolean = false
+    val useSimilarFromTopSeed: Boolean = false,
+    val requiredLanguage: TrackLanguage? = null
 )
 
 @Immutable
@@ -1222,7 +1245,8 @@ data class SuggestedPlaylist(
     val title: String,
     val subtitle: String,
     val categoryTag: String,
-    val tracks: List<Track>
+    val tracks: List<Track>,
+    val requiredLanguage: TrackLanguage? = null
 )
 
 @Immutable

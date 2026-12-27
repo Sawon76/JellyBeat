@@ -61,15 +61,25 @@ class TasteRecommendationEngineTest {
         val titles = specs.map { it.title }
 
         assertTrue(titles.contains("Daily Loved & Similar"))
-        assertTrue(titles.any { it.contains("Bangla") || it.contains("Hindi") || it.contains("English") })
+        assertTrue(titles.contains("English Favorites"))
+        assertTrue(titles.contains("Hindi Favorites"))
+        assertTrue(titles.contains("Bangla Favorites"))
         assertTrue(titles.contains("Calm Mix"))
         assertTrue(titles.contains("Dance Mix"))
         assertTrue(titles.contains("Cheer Up Mix"))
 
+        // Romanized title without lyrics/metadata must NOT be guessed from artist alone
+        assertEquals(
+            "Unknown",
+            TasteRecommendationEngine.detectLanguage(
+                Track("x", "Bhalobasha", "Tahsan", source = TrackSource.MUSIC_CATALOG)
+            )
+        )
+        // Native Bengali script in title classifies as Bangla
         assertEquals(
             "Bangla",
             TasteRecommendationEngine.detectLanguage(
-                Track("x", "Bhalobasha", "Tahsan", source = TrackSource.MUSIC_CATALOG)
+                Track("x2", "ভালোবাসা", "Tahsan", source = TrackSource.MUSIC_CATALOG)
             )
         )
         assertEquals(

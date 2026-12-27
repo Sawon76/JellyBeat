@@ -90,6 +90,48 @@ class QueueManager(
     }
 
     /**
+     * Starts playback from Search with ONLY [seedTrack] as the active track, clearing all
+     * previous CONTEXT and AUTO_SUGGESTED tracks while preserving any user-queued
+     * ([QueueSection.PLAY_NEXT] and [QueueSection.USER_QUEUE]) tracks right after [seedTrack]
+     * so manually added songs always play before auto-added recommendations.
+     */
+    fun setSearchSeedPreservingManualQueue(
+        seedTrack: Track,
+        sourceLabel: String = "Search Radio"
+    ): QueueState = synchronized(lock) {
+        val prev = _state.value
+        val preservedManual = if (prev.currentIndex in prev.items.indices) {
+            prev.items
+                .drop(prev.currentIndex + 1)
+                .filter {
+                    (it.section == QueueSection.PLAY_NEXT || it.section == QueueSection.USER_QUEUE) &&
+                        it.track.id != seedTrack.id
+                }
+        } else {
+            emptyList()
+        }
+
+        nextOriginalOrder = 0
+        val seedItem = QueueItem(
+            queueItemId = newId(),
+            track = seedTrack,
+            section = QueueSection.CONTEXT,
+            originalOrder = nextOriginalOrder++
+        )
+        val reindexedManual = preservedManual.map { it.copy(originalOrder = nextOriginalOrder++) }
+        val next = QueueState(
+            items = listOf(seedItem) + reindexedManual,
+            currentIndex = 0,
+            shuffleEnabled = prev.shuffleEnabled,
+            repeatMode = prev.repeatMode,
+            sourceLabel = sourceLabel
+        )
+        lastUndo = null
+        _state.value = next
+        next
+    }
+
+    /**
      * Restores a persisted [QueueState] (e.g. after app restart / process death).
      */
     fun restoreState(restored: QueueState): QueueState = synchronized(lock) {

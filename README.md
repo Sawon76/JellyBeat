@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v7.0.2%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v7.1.0%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-7.0.2-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-7.1.0-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,14 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v7.0.2** (latest update: **Brand-New Mascot App Icons, Animated Mascot Splash & Onboarding Transition, and Now Playing UI Polish**):*
+*Everything included up to **v7.1.0** (latest update: **Accurate Language Classification & Auto-Playlists, Similar-Song Autoplay Queue, Redesigned Home UI with Skeleton Loading, and Large-Screen Spatial UI**):*
+
+### 🚀 Highlights in v7.1.0
+- **Accurate language classification & auto-playlists:** Multi-stage language detection (manual override, metadata, lyrics, script) with a **"Wrong language?"** option on every track, strict language filtering (English, Hindi & Bangla Favorites), and new personalized mixes (Daily Mixes, Discover Weekly, On Repeat, Rediscover, Mood, Time-of-Day, Decade & Genre) with offline caching
+- **Similar-song autoplay queue:** Playing from Search starts with only the selected track and queues genuinely similar radio songs — filtering out duplicates, covers, remixes, and slowed/lofi versions while keeping manually queued songs first
+- **Redesigned Home UI & skeleton loading:** Unified frosted-glass top action capsule, framed Daylist hero card, horizontally scrollable 3-per-group **Made for you** cards, and smooth shimmer skeleton loading
+- **Large-screen spatial glass UI:** Adaptive 2-pane / 3-pane frosted-glass layout for **Tablets, Laptops, and Android TV** with a persistent Library sidebar, dual-hero dashboard, Recent Played / Up Next rail, main-player-style floating bottom bar, and D-pad focus support
+- **Stability fixes:** Fixed Queue swipe-to-dismiss ghost rows and playback startup stability
 
 ### 💞 Listen Together *(New in v7.0)*
 - **Real-time two-device playback sync:** Generate a private 8-character session key (valid for `1 hour`, `24 hours`, `7 days`, or `30 days`), share it with your partner, and hear the exact same song at the exact same moment

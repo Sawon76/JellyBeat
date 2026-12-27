@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -107,6 +110,7 @@ import com.example.audio.PlaybackUiState
 import com.example.data.local.PlaylistEntity
 import com.example.data.remote.DownloadTaskState
 import com.example.model.Track
+import com.example.model.TrackLanguage
 import com.example.model.TrackSource
 import com.example.ui.theme.LocalShadeTokens
 import kotlinx.coroutines.flow.StateFlow
@@ -259,164 +263,187 @@ fun ExpressiveTopHeaderBar(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            if (!subtitle.isNullOrBlank()) {
+    val pillBg = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.90f)
+    val pillBorder = if (tokens.isDark) Color.White.copy(alpha = 0.14f) else tokens.hairlineDefault
+    val hasAnyAction = onHistoryOrRefreshClick != null ||
+        onStatsClick != null ||
+        onListenTogetherClick != null ||
+        onListenIdentifyClick != null ||
+        onEqualizerClick != null ||
+        onSettingsClick != null
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val compact = maxWidth < 360.dp
+        val sidePad = if (compact) 16.dp else 20.dp
+        val btnSize = if (compact) 34.dp else 38.dp
+        val iconSize = if (compact) 18.dp else 20.dp
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = sidePad, end = sidePad, top = 14.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.fgSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.accent,
+                    text = title,
+                    style = (if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge)
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = tokens.fgPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-                color = tokens.fgPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (onHistoryOrRefreshClick != null) {
-                IconButton(
-                    onClick = onHistoryOrRefreshClick,
-                    modifier = Modifier.size(38.dp)
+            if (hasAnyAction) {
+                Surface(
+                    shape = CircleShape,
+                    color = pillBg,
+                    border = BorderStroke(1.dp, pillBorder)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = "Refresh feed",
-                        tint = tokens.fgSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-            if (onStatsClick != null) {
-                IconButton(
-                    onClick = onStatsClick,
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Insights,
-                        contentDescription = "Listening Stats",
-                        tint = tokens.fgSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-            if (onListenTogetherClick != null) {
-                Box(modifier = Modifier.size(36.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(if (isListenTogetherPaired) tokens.accent.copy(alpha = 0.22f) else tokens.accentTintSoft)
-                            .then(
+                    Row(
+                        modifier = Modifier.padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)
+                    ) {
+                        if (onHistoryOrRefreshClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(btnSize)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onHistoryOrRefreshClick),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = "Refresh feed",
+                                    tint = tokens.fgPrimary.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+                        }
+                        if (onStatsClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(btnSize)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onStatsClick),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Insights,
+                                    contentDescription = "Listening Stats",
+                                    tint = tokens.fgPrimary.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+                        }
+                        if (onListenTogetherClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(btnSize)
+                                    .clip(CircleShape)
+                                    .background(if (isListenTogetherPaired) tokens.accent.copy(alpha = 0.18f) else Color.Transparent)
+                                    .clickable(onClick = onListenTogetherClick)
+                                    .testTag("header_listen_together_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_listen_together),
+                                    contentDescription = "Listen Together",
+                                    tint = if (isListenTogetherPaired) tokens.accent else tokens.fgPrimary.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(iconSize)
+                                )
                                 if (isListenTogetherPaired) {
-                                    Modifier.border(1.5.dp, tokens.accent, CircleShape)
-                                } else {
-                                    Modifier
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 5.dp, end = 5.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isListenTogetherPartnerOnline) Color(0xFF38D46A) else tokens.accent)
+                                            .border(1.5.dp, tokens.bgBase, CircleShape)
+                                    )
                                 }
-                            )
-                            .clickable(onClick = onListenTogetherClick)
-                            .testTag("header_listen_together_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_listen_together),
-                            contentDescription = "Listen Together",
-                            tint = tokens.accent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    if (isListenTogetherPaired) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(if (isListenTogetherPartnerOnline) Color(0xFF38D46A) else tokens.accent)
-                                .border(1.5.dp, tokens.bgBase, CircleShape)
-                        )
-                    }
-                }
-            }
-            if (onListenIdentifyClick != null) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(tokens.accentTintSoft)
-                        .clickable(onClick = onListenIdentifyClick)
-                        .testTag("header_listen_identify_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_music_identify),
-                        contentDescription = "Identify playing music",
-                        tint = tokens.accent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            if (onEqualizerClick != null) {
-                IconButton(
-                    onClick = onEqualizerClick,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("home_eq_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = stringResource(R.string.cd_equalizer),
-                        tint = if (eqEnabled) tokens.accent else tokens.fgSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-            if (onSettingsClick != null) {
-                Box(modifier = Modifier.size(36.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(tokens.accentTintSoft)
-                            .border(1.5.dp, tokens.accent.copy(alpha = 0.72f), CircleShape)
-                            .clickable(onClick = onSettingsClick)
-                            .testTag("header_settings_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = if (showSettingsUpdateBadge) {
-                                "${stringResource(R.string.nav_settings)}, update available"
-                            } else {
-                                stringResource(R.string.nav_settings)
-                            },
-                            tint = tokens.fgPrimary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    if (showSettingsUpdateBadge) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(9.dp)
-                                .background(Color(0xFFFF8A00), CircleShape)
-                                .border(1.5.dp, tokens.bgBase, CircleShape)
-                                .testTag("header_settings_update_dot")
-                        )
+                            }
+                        }
+                        if (onListenIdentifyClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(btnSize)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onListenIdentifyClick)
+                                    .testTag("header_listen_identify_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_music_identify),
+                                    contentDescription = "Identify playing music",
+                                    tint = tokens.fgPrimary.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+                        }
+                        if (onEqualizerClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(btnSize)
+                                    .clip(CircleShape)
+                                    .background(if (eqEnabled) tokens.accent.copy(alpha = 0.16f) else Color.Transparent)
+                                    .clickable(onClick = onEqualizerClick)
+                                    .testTag("home_eq_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = stringResource(R.string.cd_equalizer),
+                                    tint = if (eqEnabled) tokens.accent else tokens.fgPrimary.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(iconSize)
+                                )
+                            }
+                        }
+                        if (onSettingsClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(btnSize)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onSettingsClick)
+                                    .testTag("header_settings_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = if (showSettingsUpdateBadge) {
+                                        "${stringResource(R.string.nav_settings)}, update available"
+                                    } else {
+                                        stringResource(R.string.nav_settings)
+                                    },
+                                    tint = tokens.fgPrimary.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(iconSize)
+                                )
+                                if (showSettingsUpdateBadge) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 5.dp, end = 5.dp)
+                                            .size(8.dp)
+                                            .background(Color(0xFFFF8A00), CircleShape)
+                                            .border(1.5.dp, tokens.bgBase, CircleShape)
+                                            .testTag("header_settings_update_dot")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1109,10 +1136,13 @@ fun TrackOptionsSheet(
     onRemoveDownload: () -> Unit = {},
     isPinnedInSmartDownloads: Boolean = false,
     onTogglePinSmart: (() -> Unit)? = null,
-    onExcludeSmart: (() -> Unit)? = null
+    onExcludeSmart: (() -> Unit)? = null,
+    currentLanguage: TrackLanguage = track.language,
+    onReportWrongLanguage: ((TrackLanguage) -> Unit)? = null
 ) {
     val tokens = LocalShadeTokens.current
     var showPlaylistPicker by remember { mutableStateOf(false) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
 
     ModalBottomSheet(
@@ -1230,6 +1260,14 @@ fun TrackOptionsSheet(
                     )
                 }
             }
+            onReportWrongLanguage?.let {
+                SheetActionItem(
+                    icon = Icons.Rounded.Translate,
+                    label = "Wrong language? (${currentLanguage.displayName})",
+                    tint = tokens.fgPrimary,
+                    onClick = { showLanguagePicker = true }
+                )
+            }
             SheetActionItem(
                 icon = Icons.Rounded.Block,
                 label = "Block artist (${track.artist})",
@@ -1238,6 +1276,19 @@ fun TrackOptionsSheet(
             )
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showLanguagePicker && onReportWrongLanguage != null) {
+        WrongLanguageDialog(
+            trackTitle = track.title,
+            currentLanguage = currentLanguage,
+            onDismiss = { showLanguagePicker = false },
+            onSelectLanguage = { chosen ->
+                onReportWrongLanguage(chosen)
+                showLanguagePicker = false
+                onDismiss()
+            }
+        )
     }
 
     if (showPlaylistPicker) {
@@ -1334,6 +1385,83 @@ fun AddToPlaylistDialog(
                         }
                     ) {
                         Text("Create & Add", color = tokens.accent, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WrongLanguageDialog(
+    trackTitle: String,
+    currentLanguage: TrackLanguage,
+    onDismiss: () -> Unit,
+    onSelectLanguage: (TrackLanguage) -> Unit
+) {
+    val tokens = LocalShadeTokens.current
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = SquircleShape(24.dp),
+            color = tokens.bgOverlay,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, tokens.hairlineDefault),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Set song language",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.fgPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = trackTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.fgSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                TrackLanguage.selectableLanguages.forEach { lang ->
+                    val selected = lang == currentLanguage
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(SquircleShape(12.dp))
+                            .background(if (selected) tokens.accent.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable { onSelectLanguage(lang) }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = lang.displayName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (selected) tokens.accent else tokens.fgPrimary,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = tokens.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = tokens.fgSecondary)
                     }
                 }
             }

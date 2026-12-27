@@ -19,7 +19,10 @@ data class Track(
     val codecBadge: String = "M4A",
     val bitrateKbps: Int = 256,
     val isExplicit: Boolean = false,
-    val releaseYear: String = ""
+    val releaseYear: String = "",
+    val language: TrackLanguage = TrackLanguage.UNKNOWN,
+    val languageConfidence: Float = 0f,
+    val languageSource: LanguageSource = LanguageSource.NONE
 ) {
     /** YouTube videoId for catalog tracks (`yt_<id>`), or empty when unknown (e.g. legacy/local tracks). */
     fun youtubeVideoId(): String {

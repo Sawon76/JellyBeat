@@ -7,6 +7,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.io.File
+import java.io.RandomAccessFile
 
 @Database(
     entities = [
@@ -16,9 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalFileEntity::class,
         PlayHistoryEntity::class,
         BlockedArtistEntity::class,
-        DownloadedTrackEntity::class
+        DownloadedTrackEntity::class,
+        TrackMetadataEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class ShadeDatabase : RoomDatabase() {
@@ -236,6 +239,86 @@ abstract class ShadeDatabase : RoomDatabase() {
             }
         }
 
+        @VisibleForTesting
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `track_metadata` (
+                        `trackId` TEXT NOT NULL,
+                        `language` TEXT NOT NULL DEFAULT 'unknown',
+                        `languageConfidence` REAL NOT NULL DEFAULT 0.0,
+                        `languageSource` TEXT NOT NULL DEFAULT 'NONE',
+                        `manualOverrideAt` INTEGER NOT NULL DEFAULT 0,
+                        `resolvedGenre` TEXT NOT NULL DEFAULT '',
+                        `releaseYear` TEXT NOT NULL DEFAULT '',
+                        `moodsCsv` TEXT NOT NULL DEFAULT '',
+                        `energy` REAL NOT NULL DEFAULT -1.0,
+                        `tempoBpm` REAL NOT NULL DEFAULT -1.0,
+                        `enrichedAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`trackId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private const val DB_NAME = "shadetube_local.db"
+        private const val CURRENT_DB_VERSION = 4
+
+        /**
+         * Creates a point-in-time backup of the SQLite database before running a schema migration
+         * (if the on-disk DB has a lower SQLite `user_version` than [CURRENT_DB_VERSION]).
+         * Retains the 3 most recent backups under `filesDir/db_backups/`.
+         */
+        @VisibleForTesting
+        internal fun backupDatabaseBeforeMigrationIfNeeded(
+            context: Context,
+            dbName: String = DB_NAME,
+            targetVersion: Int = CURRENT_DB_VERSION
+        ): File? {
+            return runCatching {
+                val dbFile = context.getDatabasePath(dbName)
+                if (!dbFile.exists() || dbFile.length() < 100L) return null
+                val onDiskVersion = readSqliteUserVersion(dbFile) ?: return null
+                if (onDiskVersion >= targetVersion) return null
+
+                val backupDir = File(context.filesDir, "db_backups").apply { mkdirs() }
+                val stamp = System.currentTimeMillis()
+                val backupFile = File(backupDir, "${dbName}.v${onDiskVersion}.${stamp}.bak")
+                dbFile.copyTo(backupFile, overwrite = true)
+
+                // Copy companion WAL/SHM files if present so backup is consistent
+                listOf("-wal", "-shm").forEach { suffix ->
+                    val companion = File("${dbFile.absolutePath}$suffix")
+                    if (companion.exists()) {
+                        companion.copyTo(File("${backupFile.absolutePath}$suffix"), overwrite = true)
+                    }
+                }
+
+                // Prune older backups, keeping the 3 most recent base `.bak` files
+                val backups = backupDir.listFiles { f -> f.name.endsWith(".bak") }
+                    ?.sortedByDescending { it.lastModified() }
+                    .orEmpty()
+                backups.drop(3).forEach { old ->
+                    old.delete()
+                    File("${old.absolutePath}-wal").delete()
+                    File("${old.absolutePath}-shm").delete()
+                }
+                backupFile
+            }.getOrNull()
+        }
+
+        private fun readSqliteUserVersion(dbFile: File): Int? = runCatching {
+            RandomAccessFile(dbFile, "r").use { raf ->
+                if (raf.length() < 64L) return null
+                // SQLite header bytes 60..63 store big-endian 32-bit user_version
+                raf.seek(60L)
+                raf.readInt()
+            }
+        }.getOrNull()
+
         private fun ensureColumns(
             db: SupportSQLiteDatabase,
             tableName: String,
@@ -262,16 +345,18 @@ abstract class ShadeDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): ShadeDatabase {
             return instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    ShadeDatabase::class.java,
-                    "shadetube_local.db"
-                )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    // Never wipe user playlists, favourites, or downloads on an app upgrade.
-                    .fallbackToDestructiveMigrationOnDowngrade(true)
-                    .build()
-                    .also { instance = it }
+                instance ?: run {
+                    backupDatabaseBeforeMigrationIfNeeded(context.applicationContext, DB_NAME, CURRENT_DB_VERSION)
+                    Room.databaseBuilder(
+                        context.applicationContext,
+                        ShadeDatabase::class.java,
+                        DB_NAME
+                    )
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                        // Never wipe user playlists, favourites, or downloads on an app upgrade.
+                        .fallbackToDestructiveMigrationOnDowngrade(true)
+                        .build()
+                }.also { instance = it }
             }
         }
     }

@@ -3,7 +3,10 @@ package com.example.data.local
 import android.net.Uri
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.model.LanguageClassification
+import com.example.model.LanguageSource
 import com.example.model.Track
+import com.example.model.TrackLanguage
 import com.example.model.TrackSource
 import java.io.File
 
@@ -199,5 +202,38 @@ fun DownloadedTrackEntity.toTrack(): Track {
         bitrateKbps = bitrateKbps,
         isExplicit = isExplicit,
         releaseYear = releaseYear
+    )
+}
+
+@Entity(tableName = "track_metadata")
+data class TrackMetadataEntity(
+    @PrimaryKey val trackId: String,
+    val language: String = TrackLanguage.UNKNOWN.code,
+    val languageConfidence: Float = 0f,
+    val languageSource: String = LanguageSource.NONE.name,
+    val manualOverrideAt: Long = 0L,
+    val resolvedGenre: String = "",
+    val releaseYear: String = "",
+    val moodsCsv: String = "",
+    val energy: Float = -1f,
+    val tempoBpm: Float = -1f,
+    val enrichedAt: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+fun TrackMetadataEntity.toLanguageClassification(): LanguageClassification = LanguageClassification(
+    language = TrackLanguage.fromCode(language),
+    confidence = languageConfidence.coerceIn(0f, 1f),
+    source = LanguageSource.fromName(languageSource)
+)
+
+fun Track.withMetadata(metadata: TrackMetadataEntity?): Track {
+    if (metadata == null) return this
+    return copy(
+        language = TrackLanguage.fromCode(metadata.language),
+        languageConfidence = metadata.languageConfidence.coerceIn(0f, 1f),
+        languageSource = LanguageSource.fromName(metadata.languageSource),
+        genre = metadata.resolvedGenre.ifBlank { genre },
+        releaseYear = metadata.releaseYear.ifBlank { releaseYear }
     )
 }

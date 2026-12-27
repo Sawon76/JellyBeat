@@ -168,6 +168,49 @@ class DatabaseMigrationTest {
     }
 
     @Test
+    fun `migration from v3 to v4 backs up db, preserves tables, and creates track_metadata`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_v3_to_v4_test.db"
+        context.deleteDatabase(dbName)
+
+        createVersionedDb(context, dbName, version = 3) { db ->
+            db.execSQL("CREATE TABLE IF NOT EXISTS `liked_tracks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `artworkUrl` TEXT NOT NULL, `audioUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `source` TEXT NOT NULL, `genre` TEXT NOT NULL, `codecBadge` TEXT NOT NULL, `bitrateKbps` INTEGER NOT NULL, `likedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `playlist_tracks` (`playlistId` INTEGER NOT NULL, `trackId` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `artworkUrl` TEXT NOT NULL, `audioUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `source` TEXT NOT NULL, `genre` TEXT NOT NULL, `codecBadge` TEXT NOT NULL, `bitrateKbps` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `trackId`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `local_files` (`uriString` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `codecBadge` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`uriString`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `play_history` (`entryId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `trackId` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `artworkUrl` TEXT NOT NULL, `audioUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `source` TEXT NOT NULL, `genre` TEXT NOT NULL, `codecBadge` TEXT NOT NULL, `bitrateKbps` INTEGER NOT NULL, `playedMs` INTEGER NOT NULL, `playedAt` INTEGER NOT NULL, `hourOfDay` INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `blocked_artists` (`artistNameLower` TEXT NOT NULL, `displayName` TEXT NOT NULL, `blockedAt` INTEGER NOT NULL, PRIMARY KEY(`artistNameLower`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `downloaded_tracks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `artworkUrl` TEXT NOT NULL, `localArtworkPath` TEXT NOT NULL, `localAudioPath` TEXT NOT NULL, `localLrcContent` TEXT NOT NULL, `lyricsSynced` INTEGER NOT NULL, `lyricsInstrumental` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `genre` TEXT NOT NULL, `codecBadge` TEXT NOT NULL, `bitrateKbps` INTEGER NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `isExplicit` INTEGER NOT NULL, `releaseYear` TEXT NOT NULL, `videoId` TEXT NOT NULL, `downloadedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("INSERT INTO `liked_tracks` VALUES ('trk_v3', 'Oviman', 'Tanveer Evan', 'Single', '', '', 220000, 'MUSIC_CATALOG', 'Music', 'M4A', 256, 1700000000000)")
+        }
+
+        val backup = ShadeDatabase.backupDatabaseBeforeMigrationIfNeeded(context, dbName, targetVersion = 4)
+        assertNotNull("Expected pre-migration backup file to be created", backup)
+
+        val roomDb = openMigratedDb(context, dbName)
+        try {
+            val dao = roomDb.shadeDao()
+            assertEquals(1, dao.observeLikedTracks().first().size)
+            dao.upsertTrackMetadata(
+                TrackMetadataEntity(
+                    trackId = "trk_v3",
+                    language = "bn",
+                    languageConfidence = 1.0f,
+                    languageSource = "MANUAL"
+                )
+            )
+            val meta = dao.getTrackMetadata("trk_v3")
+            assertNotNull(meta)
+            assertEquals("bn", meta?.language)
+            assertEquals("MANUAL", meta?.languageSource)
+        } finally {
+            roomDb.close()
+            context.deleteDatabase(dbName)
+            backup?.delete()
+        }
+    }
+
+    @Test
     fun `offline storage paths resolve files after filesDir prefix change`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val audioDir = File(context.filesDir, "offline_downloads/audio").apply { mkdirs() }
@@ -234,7 +277,7 @@ class DatabaseMigrationTest {
 
     private fun openMigratedDb(context: Context, dbName: String): ShadeDatabase {
         return Room.databaseBuilder(context, ShadeDatabase::class.java, dbName)
-            .addMigrations(ShadeDatabase.MIGRATION_1_2, ShadeDatabase.MIGRATION_2_3)
+            .addMigrations(ShadeDatabase.MIGRATION_1_2, ShadeDatabase.MIGRATION_2_3, ShadeDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigrationOnDowngrade(true)
             .allowMainThreadQueries()
             .build()

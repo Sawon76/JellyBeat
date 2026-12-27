@@ -68,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -167,11 +168,18 @@ fun LibraryScreen(
     onOpenEqualizer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     hasAppUpdate: Boolean = false,
+    openCreatePlaylistNonce: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
     val safeTab = selectedTab.coerceIn(0, 3)
     var showCreateDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(openCreatePlaylistNonce) {
+        if (openCreatePlaylistNonce > 0) {
+            onSelectTab(0)
+            showCreateDialog = true
+        }
+    }
     var showSmartPlaylistCreator by remember { mutableStateOf(false) }
     var shareCardPlaylistId by remember { mutableStateOf<Long?>(null) }
     var shareSheetPlaylistId by remember { mutableStateOf<Long?>(null) }

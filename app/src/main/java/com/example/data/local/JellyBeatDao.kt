@@ -110,4 +110,33 @@ interface ShadeDao {
 
     @Query("DELETE FROM playlist_tracks WHERE durationMs > 0 AND durationMs < :minDurationMs")
     suspend fun deleteShortPlaylistTracks(minDurationMs: Long): Int
+
+    // Uncapped snapshots for library-wide migrations & classification
+    @Query("SELECT * FROM liked_tracks ORDER BY likedAt DESC")
+    suspend fun getAllLikedTracksSnapshot(): List<LikedTrackEntity>
+
+    @Query("SELECT * FROM playlist_tracks ORDER BY addedAt DESC")
+    suspend fun getAllPlaylistTracksSnapshot(): List<PlaylistTrackEntity>
+
+    @Query("SELECT * FROM play_history ORDER BY playedAt DESC")
+    suspend fun getAllPlayHistorySnapshot(): List<PlayHistoryEntity>
+
+    // Track Metadata (Language, Confidence, Source, Enrichment)
+    @Query("SELECT * FROM track_metadata")
+    fun observeAllTrackMetadata(): Flow<List<TrackMetadataEntity>>
+
+    @Query("SELECT * FROM track_metadata")
+    suspend fun getAllTrackMetadataSnapshot(): List<TrackMetadataEntity>
+
+    @Query("SELECT * FROM track_metadata WHERE trackId = :trackId LIMIT 1")
+    suspend fun getTrackMetadata(trackId: String): TrackMetadataEntity?
+
+    @Query("SELECT * FROM track_metadata WHERE trackId IN (:trackIds)")
+    suspend fun getTrackMetadataByIds(trackIds: List<String>): List<TrackMetadataEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrackMetadata(metadata: TrackMetadataEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrackMetadataBatch(items: List<TrackMetadataEntity>)
 }

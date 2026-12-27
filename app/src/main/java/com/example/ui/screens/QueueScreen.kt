@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -521,17 +522,22 @@ fun QueueManagementPane(
                                 val isDragged = draggingQueueItemId == item.queueItemId
                                 val isSelected = item.queueItemId in selectedIds
 
+                                val currentMultiSelectMode by rememberUpdatedState(multiSelectMode)
+                                val currentOnRemoveByIds by rememberUpdatedState(onRemoveByIds)
                                 val dismissState = rememberSwipeToDismissBoxState(
                                     confirmValueChange = { value ->
-                                        if (value == SwipeToDismissBoxValue.EndToStart && !multiSelectMode) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onRemoveAt(entry.queueIndex)
-                                            true
-                                        } else {
-                                            false
-                                        }
+                                        value == SwipeToDismissBoxValue.EndToStart && !currentMultiSelectMode
                                     }
                                 )
+
+                                LaunchedEffect(dismissState.currentValue, item.queueItemId) {
+                                    if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart && !currentMultiSelectMode) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        currentOnRemoveByIds(setOf(item.queueItemId))
+                                        // Safety reset in case removal is rejected so a ghost delete row can never remain stuck
+                                        dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                    }
+                                }
 
                                 SwipeToDismissBox(
                                     state = dismissState,
