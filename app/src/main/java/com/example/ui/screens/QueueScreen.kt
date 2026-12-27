@@ -961,39 +961,157 @@ private fun QueueTrackRow(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+                val tokens = LocalShadeTokens.current
+                val menuBg = if (tokens.isDark) tokens.accentBackground.bgTop else tokens.bgOverlay
+                val menuBorder = if (tokens.isDark) Color.White.copy(alpha = 0.14f) else tokens.hairlineDefault
+                val iconBadgeBg = if (tokens.isDark) Color.White.copy(alpha = 0.08f) else tokens.bgElevated
                 DropdownMenu(
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
+                    onDismissRequest = { menuExpanded = false },
+                    shape = SquircleShape(20.dp),
+                    containerColor = menuBg,
+                    tonalElevation = 0.dp,
+                    shadowElevation = if (tokens.isDark) 10.dp else 4.dp,
+                    border = BorderStroke(1.dp, menuBorder)
                 ) {
                     if (!entry.isCurrent) {
                         DropdownMenuItem(
-                            text = { Text("Play next") },
-                            leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null) },
+                            text = {
+                                Text(
+                                    "Play next",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = tokens.fgPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(SquircleShape(8.dp))
+                                        .background(tokens.accent.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.QueuePlayNext,
+                                        contentDescription = null,
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
                             onClick = { menuExpanded = false; onPlayNext() }
                         )
                     }
                     if (entry.queueIndex > 0) {
                         DropdownMenuItem(
-                            text = { Text("Move up") },
-                            leadingIcon = { Icon(Icons.Rounded.ArrowUpward, contentDescription = null) },
+                            text = {
+                                Text(
+                                    "Move up",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = tokens.fgPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(SquircleShape(8.dp))
+                                        .background(iconBadgeBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ArrowUpward,
+                                        contentDescription = null,
+                                        tint = tokens.fgPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
                             onClick = { menuExpanded = false; onMoveUp() }
                         )
                     }
                     if (entry.queueIndex < totalCount - 1) {
                         DropdownMenuItem(
-                            text = { Text("Move down") },
-                            leadingIcon = { Icon(Icons.Rounded.ArrowDownward, contentDescription = null) },
+                            text = {
+                                Text(
+                                    "Move down",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = tokens.fgPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(SquircleShape(8.dp))
+                                        .background(iconBadgeBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ArrowDownward,
+                                        contentDescription = null,
+                                        tint = tokens.fgPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
                             onClick = { menuExpanded = false; onMoveDown() }
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("Select multiple") },
-                        leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
+                        text = {
+                            Text(
+                                "Select multiple",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.fgPrimary
+                            )
+                        },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(SquircleShape(8.dp))
+                                    .background(iconBadgeBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = tokens.fgPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
                         onClick = { menuExpanded = false; onEnterMultiSelect() }
                     )
+                    androidx.compose.material3.HorizontalDivider(
+                        color = menuBorder,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                     DropdownMenuItem(
-                        text = { Text("Remove from queue", color = Color(0xFFFF6B6B)) },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFFF6B6B)) },
+                        text = {
+                            Text(
+                                "Remove from queue",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.statusError
+                            )
+                        },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(SquircleShape(8.dp))
+                                    .background(tokens.statusError.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = tokens.statusError,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
                         onClick = { menuExpanded = false; onRemove() }
                     )
                 }

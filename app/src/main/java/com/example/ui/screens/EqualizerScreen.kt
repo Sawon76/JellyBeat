@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,7 @@ import com.example.model.EqPreset
 import com.example.ui.components.LiquidGlassHorizontalSlider
 import com.example.ui.components.LiquidGlassToggle
 import com.example.ui.components.LiquidGlassVerticalEqSlider
+import com.example.ui.components.LocalLargeScreenForestPalette
 import com.example.ui.theme.LocalShadeTokens
 import java.util.Locale
 import kotlin.math.abs
@@ -80,12 +82,19 @@ fun EqualizerScreen(
 ) {
     BackHandler(onBack = onBack)
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
 
-    val cardFill = if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgRaised.copy(alpha = 0.90f)
-    val innerFill = if (tokens.isDark) Color.Black.copy(alpha = 0.24f) else tokens.bgOverlay.copy(alpha = 0.85f)
-    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.hairlineDefault
-    val dividerColor = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.hairlineDefault
-    val onAccentText = if (tokens.accent.luminance() > 0.36f) Color(0xFF0A1E15) else Color.White
+    val cardFill = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgRaised.copy(alpha = 0.90f)
+    val innerFill = forestPalette?.glassSurface
+        ?: if (tokens.isDark) Color.Black.copy(alpha = 0.24f) else tokens.bgOverlay.copy(alpha = 0.85f)
+    val cardBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.hairlineDefault
+    val dividerColor = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.hairlineDefault
+    val accentColor = forestPalette?.sageAccent ?: tokens.accent
+    val onAccentText = forestPalette?.titleText
+        ?: if (tokens.accent.luminance() > 0.36f) Color(0xFF0A1E15) else Color.White
 
     val formattedBands = remember(bandLabels) {
         (0 until 5).map { idx ->
@@ -141,8 +150,12 @@ fun EqualizerScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Equalizer",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.fgPrimary
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.headlineSmall.fontFamily,
+                            fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold,
+                            fontSize = if (forestPalette != null) 24.sp else MaterialTheme.typography.headlineSmall.fontSize
+                        ),
+                        color = forestPalette?.titleText ?: tokens.fgPrimary
                     )
                     Text(
                         text = if (settings.eqEnabled) {
@@ -151,13 +164,13 @@ fun EqualizerScreen(
                             "Hardware DSP · 5-band audio engine"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = tokens.fgTertiary
+                        color = forestPalette?.secondaryText ?: tokens.fgTertiary
                     )
                 }
                 LiquidGlassToggle(
                     checked = settings.eqEnabled,
                     onCheckedChange = onToggleEq,
-                    checkedTrackColor = tokens.accent,
+                    checkedTrackColor = accentColor,
                     modifier = Modifier.testTag("eq_master_switch")
                 )
             }
@@ -166,7 +179,12 @@ fun EqualizerScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 128.dp),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 14.dp,
+                    bottom = if (forestPalette != null) 28.dp else 128.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // 1. Preset Pills Row
@@ -180,15 +198,23 @@ fun EqualizerScreen(
                                     .clickable { onSelectPreset(preset) }
                                     .testTag("eq_preset_${preset.id}"),
                                 shape = CircleShape,
-                                color = if (selected) tokens.accent else cardFill,
-                                border = if (selected) null else BorderStroke(1.dp, cardBorder)
+                                color = if (selected) {
+                                    forestPalette?.sageAccentSoft ?: tokens.accent
+                                } else {
+                                    cardFill
+                                },
+                                border = if (selected) {
+                                    if (forestPalette != null) BorderStroke(1.dp, forestPalette.glassBorderActive) else null
+                                } else {
+                                    BorderStroke(1.dp, cardBorder)
+                                }
                             ) {
                                 Text(
                                     text = preset.label,
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                                     ),
-                                    color = if (selected) onAccentText else tokens.fgPrimary.copy(alpha = 0.88f),
+                                    color = if (selected) onAccentText else (forestPalette?.secondaryText ?: tokens.fgPrimary.copy(alpha = 0.88f)),
                                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                                 )
                             }
@@ -202,6 +228,7 @@ fun EqualizerScreen(
                         shape = SquircleShape(24.dp),
                         color = cardFill,
                         border = BorderStroke(1.dp, cardBorder),
+                        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
@@ -441,6 +468,7 @@ fun EqualizerScreen(
                         shape = SquircleShape(24.dp),
                         color = cardFill,
                         border = BorderStroke(1.dp, cardBorder),
+                        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
@@ -592,6 +620,7 @@ fun EqualizerScreen(
                         shape = SquircleShape(24.dp),
                         color = cardFill,
                         border = BorderStroke(1.dp, cardBorder),
+                        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(

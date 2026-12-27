@@ -48,6 +48,9 @@ fun JellyBeatBottomDock(
     }
 
     val selectedIndex = destinations.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val effectiveSpec = remember(spec, tokens.isDark) {
+        if (tokens.isDark) spec else spec.copy(restingPillAlpha = 0.16f)
+    }
 
     LiquidGlassDock(
         tabs = tabs,
@@ -58,7 +61,7 @@ fun JellyBeatBottomDock(
             }
         },
         modifier = modifier,
-        spec = spec,
+        spec = effectiveSpec,
         backdropState = backdropState,
         selectedContentColor = tokens.accent,
         onScrubProgress = onScrubProgress,

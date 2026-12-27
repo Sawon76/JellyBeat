@@ -176,8 +176,8 @@ fun LargeScreenHomeContent(
             ?: daylistTracks
     }
 
-    val surfaceSubtle = if (tokens.isDark) Color.White.copy(alpha = 0.07f) else tokens.bgElevated.copy(alpha = 0.78f)
-    val borderSubtle = if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
+    val surfaceSubtle = if (tokens.isDark) Color(0xFF1B2C23).copy(alpha = 0.68f) else tokens.bgElevated.copy(alpha = 0.80f)
+    val borderSubtle = if (tokens.isDark) Color(0xFFD5E6D9).copy(alpha = 0.11f) else tokens.hairlineDefault
     val showSkeletons = homeState.isLoading && (
         daylistTracks.isEmpty() || filteredPlaylists.isEmpty() || filteredShelves.isEmpty()
     )
@@ -210,148 +210,7 @@ fun LargeScreenHomeContent(
         contentPadding = PaddingValues(top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Top Bar: Pill Search Bar + 4-Button Action Capsule (keeping current Settings icon)
-        item(key = "spatial_top_bar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = SquircleShape(14.dp),
-                    color = surfaceSubtle,
-                    border = BorderStroke(1.dp, borderSubtle),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .clip(SquircleShape(14.dp))
-                        .spatialFocusRing(SquircleShape(14.dp))
-                        .clickable(onClick = onOpenSearch)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search",
-                            tint = tokens.fgSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Search by artists, songs or albums",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = tokens.fgSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = surfaceSubtle,
-                    border = BorderStroke(1.dp, borderSubtle)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .spatialFocusRing(CircleShape)
-                                .clickable(onClick = onOpenListenTogether)
-                                .testTag("header_listen_together_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_listen_together),
-                                contentDescription = "Listen Together",
-                                tint = if (isListenTogetherPaired) tokens.accent else tokens.fgPrimary.copy(alpha = 0.90f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                            if (isListenTogetherPaired) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 5.dp, end = 5.dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isListenTogetherPartnerOnline) Color(0xFF38D46A) else tokens.accent)
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .spatialFocusRing(CircleShape)
-                                .clickable(onClick = onOpenListenIdentify)
-                                .testTag("header_listen_identify_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_music_identify),
-                                contentDescription = "Identify playing music",
-                                tint = tokens.fgPrimary.copy(alpha = 0.90f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .spatialFocusRing(CircleShape)
-                                .clickable(onClick = onOpenEqualizer)
-                                .testTag("home_eq_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = "Equalizer",
-                                tint = if (settings.eqEnabled) tokens.accent else tokens.fgPrimary.copy(alpha = 0.90f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .spatialFocusRing(CircleShape)
-                                .clickable(onClick = onOpenSettings)
-                                .testTag("header_settings_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
-                                tint = tokens.fgPrimary.copy(alpha = 0.90f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                            if (hasAppUpdate) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 5.dp, end = 5.dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFFF8A00))
-                                        .testTag("header_settings_update_dot")
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Mood Filter Chips Row
+        // 1. Mood Filter Chips Row (search bar & action buttons now live in the top shell bar & sidebar)
         item(key = "spatial_mood_chips") {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -648,12 +507,20 @@ fun LargeScreenHomeContent(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (isSpPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isSpPlaying) "Pause" else "Play",
-                                tint = Color(0xFF101214),
-                                modifier = Modifier.size(28.dp)
-                            )
+                            if (isSpCurrent && (playback.isBuffering || playback.isResolving)) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = Color(0xFF101214),
+                                    strokeWidth = 2.4.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isSpPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isSpPlaying) "Pause" else "Play",
+                                    tint = Color(0xFF101214),
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
 
                         val spDuration = (if (isSpCurrent) playback.durationMs else spotlightTrack.durationMs).coerceAtLeast(1L)

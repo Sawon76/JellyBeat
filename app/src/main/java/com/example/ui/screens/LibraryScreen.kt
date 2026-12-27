@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -77,14 +80,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.audio.PlaybackUiState
 import com.example.data.local.PlaylistEntity
@@ -100,6 +108,7 @@ import com.example.data.repository.SmartPlaylistPreviewTrack
 import com.example.model.Track
 import com.example.ui.components.ExpressiveTopHeaderBar
 import com.example.ui.components.LiquidGlassFrostedSheet
+import com.example.ui.components.LocalLargeScreenForestPalette
 import com.example.ui.components.PlaylistCoverBanner
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.components.SmartPlaylistCreatorSheet
@@ -172,6 +181,7 @@ fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val safeTab = selectedTab.coerceIn(0, 3)
     var showCreateDialog by remember { mutableStateOf(false) }
     LaunchedEffect(openCreatePlaylistNonce) {
@@ -226,15 +236,35 @@ fun LibraryScreen(
         val sidePad = if (isTablet) 26.dp else 18.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
-            ExpressiveTopHeaderBar(
-                title = "Library",
-                eqEnabled = eqEnabled,
-                onStatsClick = null,
-                onListenIdentifyClick = onOpenListenIdentify,
-                onEqualizerClick = onOpenEqualizer,
-                onSettingsClick = onOpenSettings,
-                showSettingsUpdateBadge = hasAppUpdate
-            )
+            if (forestPalette != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = sidePad, end = sidePad, top = 18.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Your Library",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 26.sp
+                        ),
+                        color = forestPalette.titleText
+                    )
+                }
+            } else {
+                ExpressiveTopHeaderBar(
+                    title = "Library",
+                    eqEnabled = eqEnabled,
+                    onStatsClick = null,
+                    onListenIdentifyClick = onOpenListenIdentify,
+                    onEqualizerClick = onOpenEqualizer,
+                    onSettingsClick = onOpenSettings,
+                    showSettingsUpdateBadge = hasAppUpdate
+                )
+            }
 
             // Persistent Navigation Pills: 4-column single row on wide tablets, 2x2 grid on phones
             if (isWideTablet) {
@@ -353,7 +383,12 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(start = sidePad, end = sidePad, top = 2.dp, bottom = 156.dp),
+                contentPadding = PaddingValues(
+                    start = sidePad,
+                    end = sidePad,
+                    top = 2.dp,
+                    bottom = if (forestPalette != null) 88.dp else 156.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (safeTab) {
@@ -361,8 +396,10 @@ fun LibraryScreen(
                     0 -> {
                         // Row 1: "Playlists" heading + compact glass sort controls; Row 2: equal-width single-line action pills
                         item {
-                            val glassFill = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.85f)
-                            val glassBorder = if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
+                            val glassFill = forestPalette?.glassSurfaceElevated
+                                ?: if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.85f)
+                            val glassBorder = forestPalette?.glassBorder
+                                ?: if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -442,39 +479,7 @@ fun LibraryScreen(
                                         Text(
                                             text = "Import",
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = tokens.fgPrimary,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onOpenOfflineImportPlaylist)
-                                        .testTag("library_import_jellybeat_button"),
-                                    shape = CircleShape,
-                                    color = glassFill,
-                                    border = BorderStroke(1.dp, glassBorder)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Share,
-                                            contentDescription = null,
-                                            tint = tokens.fgPrimary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = "From Friend",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = tokens.fgPrimary,
+                                            color = forestPalette?.titleText ?: tokens.fgPrimary,
                                             maxLines = 1
                                         )
                                     }
@@ -489,8 +494,8 @@ fun LibraryScreen(
                                         }
                                         .testTag("library_smart_playlist_button"),
                                     shape = CircleShape,
-                                    color = tokens.accent.copy(alpha = if (tokens.isDark) 0.16f else 0.14f),
-                                    border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.45f))
+                                    color = forestPalette?.sageAccentSoft ?: tokens.accent.copy(alpha = if (tokens.isDark) 0.16f else 0.14f),
+                                    border = BorderStroke(1.dp, forestPalette?.glassBorderActive ?: tokens.accent.copy(alpha = 0.45f))
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -760,37 +765,68 @@ fun LibraryScreen(
 
         // Expressive Rounded-Square Floating Action Button floating cleanly above the dock & mini-player
         if (safeTab == 0 || safeTab == 2) {
-            val fabBottomClearance = if (isTablet) {
-                if (playback.currentTrack != null) 94.dp else 24.dp
-            } else {
-                if (playback.currentTrack != null) 152.dp else 86.dp
-            }
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = fabBottomClearance)
-                    .size(56.dp)
-                    .clip(SquircleShape(16.dp))
-                    .clickable {
-                        if (safeTab == 0) {
-                            showCreateDialog = true
-                        } else {
-                            audioPickerLauncher.launch(arrayOf("audio/*"))
+            if (forestPalette != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 20.dp, bottom = 20.dp)
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            if (safeTab == 0) {
+                                showCreateDialog = true
+                            } else {
+                                audioPickerLauncher.launch(arrayOf("audio/*"))
+                            }
                         }
+                        .testTag(if (safeTab == 0) "create_playlist_button" else "import_local_files_button"),
+                    shape = CircleShape,
+                    color = forestPalette.sageAccent,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    shadowElevation = 10.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (safeTab == 0) Icons.Rounded.Add else Icons.Rounded.FolderOpen,
+                            contentDescription = if (safeTab == 0) "New Playlist" else stringResource(R.string.cd_add_local_files),
+                            tint = forestPalette.onPlayButton,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
-                    .testTag(if (safeTab == 0) "create_playlist_button" else "import_local_files_button"),
-                shape = SquircleShape(16.dp),
-                color = tokens.accent,
-                shadowElevation = 6.dp
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (safeTab == 0) Icons.Rounded.Add else Icons.Rounded.FolderOpen,
-                        contentDescription = if (safeTab == 0) "New Playlist" else stringResource(R.string.cd_add_local_files),
-                        tint = tokens.onAccent,
-                        modifier = Modifier.size(26.dp)
-                    )
+                }
+            } else {
+                val fabBottomClearance = if (isTablet) {
+                    if (playback.currentTrack != null) 94.dp else 24.dp
+                } else {
+                    if (playback.currentTrack != null) 152.dp else 86.dp
+                }
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 20.dp, bottom = fabBottomClearance)
+                        .size(56.dp)
+                        .clip(SquircleShape(16.dp))
+                        .clickable {
+                            if (safeTab == 0) {
+                                showCreateDialog = true
+                            } else {
+                                audioPickerLauncher.launch(arrayOf("audio/*"))
+                            }
+                        }
+                        .testTag(if (safeTab == 0) "create_playlist_button" else "import_local_files_button"),
+                    shape = SquircleShape(16.dp),
+                    color = tokens.accent,
+                    shadowElevation = 6.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (safeTab == 0) Icons.Rounded.Add else Icons.Rounded.FolderOpen,
+                            contentDescription = if (safeTab == 0) "New Playlist" else stringResource(R.string.cd_add_local_files),
+                            tint = tokens.onAccent,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
             }
         }
@@ -802,31 +838,38 @@ fun LibraryScreen(
                 if (smartDownloadsCount in listOf(20, 40, 60, 80, 100)) smartDownloadsCount else 20
             )
         }
-        val dialogGlassBg = if (tokens.isDark) {
-            androidx.compose.ui.graphics.lerp(tokens.bgBase, tokens.accent, 0.09f).copy(alpha = 0.94f)
-        } else {
-            tokens.bgRaised.copy(alpha = 0.96f)
-        }
-        val innerGlassFill = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgOverlay.copy(alpha = 0.80f)
-        val glassBorder = if (tokens.isDark) Color.White.copy(alpha = 0.14f) else tokens.hairlineDefault
+        val dialogGlassBg = forestPalette?.bgTop?.copy(alpha = 0.96f)
+            ?: if (tokens.isDark) {
+                androidx.compose.ui.graphics.lerp(tokens.bgBase, tokens.accent, 0.09f).copy(alpha = 0.94f)
+            } else {
+                tokens.bgRaised.copy(alpha = 0.96f)
+            }
+        val innerGlassFill = forestPalette?.glassSurfaceElevated
+            ?: if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgOverlay.copy(alpha = 0.80f)
+        val glassBorder = forestPalette?.glassBorder
+            ?: if (tokens.isDark) Color.White.copy(alpha = 0.14f) else tokens.hairlineDefault
+        val popupAccent = forestPalette?.sageAccent ?: tokens.accent
+        val popupOnAccent = forestPalette?.onPlayButton ?: tokens.onAccent
+        val popupTitleColor = forestPalette?.titleText ?: tokens.fgPrimary
+        val popupSecondaryColor = forestPalette?.secondaryText ?: tokens.fgSecondary
         AlertDialog(
             onDismissRequest = { showSmartDownloadSetupDialog = false },
             shape = SquircleShape(28.dp),
             containerColor = dialogGlassBg,
-            titleContentColor = tokens.fgPrimary,
-            textContentColor = tokens.fgSecondary,
+            titleContentColor = popupTitleColor,
+            textContentColor = popupSecondaryColor,
             icon = {
                 Box(
                     modifier = Modifier
                         .size(50.dp)
                         .clip(CircleShape)
-                        .background(tokens.accent.copy(alpha = 0.18f)),
+                        .background(forestPalette?.sageAccentSoft ?: tokens.accent.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = tokens.accent,
+                        tint = popupAccent,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -834,7 +877,10 @@ fun LibraryScreen(
             title = {
                 Text(
                     text = "Turn On Smart Downloads",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.titleLarge.fontFamily,
+                        fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold
+                    )
                 )
             },
             text = {
@@ -842,12 +888,12 @@ fun LibraryScreen(
                     Text(
                         text = "Automatically download your most loved songs into the Smart Downloads playlist so they are always ready offline.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = tokens.fgSecondary
+                        color = popupSecondaryColor
                     )
                     Text(
                         text = "How many songs to keep offline?",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.fgPrimary
+                        color = popupTitleColor
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -861,15 +907,30 @@ fun LibraryScreen(
                                     .clickable { selectedCount = count }
                                     .testTag("smart_dl_popup_count_$count"),
                                 shape = CircleShape,
-                                color = if (active) tokens.accent else innerGlassFill,
-                                border = if (active) null else BorderStroke(1.dp, glassBorder)
+                                color = if (active) {
+                                    forestPalette?.sageAccentSoft ?: tokens.accent
+                                } else {
+                                    innerGlassFill
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (active) {
+                                        forestPalette?.glassBorderActive ?: Color.Transparent
+                                    } else {
+                                        glassBorder
+                                    }
+                                )
                             ) {
                                 Text(
                                     text = "$count songs",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (active) tokens.onAccent else tokens.fgPrimary,
+                                    color = if (active) {
+                                        forestPalette?.titleText ?: tokens.onAccent
+                                    } else {
+                                        popupSecondaryColor
+                                    },
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
                             }
@@ -886,8 +947,8 @@ fun LibraryScreen(
                     },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = tokens.accent,
-                        contentColor = tokens.onAccent
+                        containerColor = popupAccent,
+                        contentColor = popupOnAccent
                     ),
                     modifier = Modifier.testTag("smart_dl_popup_enable")
                 ) {
@@ -896,7 +957,7 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSmartDownloadSetupDialog = false }) {
-                    Text("Not now", color = tokens.fgSecondary)
+                    Text("Not now", color = popupSecondaryColor)
                 }
             }
         )
@@ -966,21 +1027,32 @@ fun LibraryScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val screenWidthDp = LocalConfiguration.current.screenWidthDp
         val isTabletSheet = screenWidthDp >= 600
-        ModalBottomSheet(
-            onDismissRequest = { openedPlaylistId = null },
-            sheetState = sheetState,
-            sheetMaxWidth = if (screenWidthDp >= 760) 860.dp else 640.dp,
-            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = Color.Transparent,
-            contentColor = tokens.fgPrimary,
-            dragHandle = null
-        ) {
-            LiquidGlassFrostedSheet {
+        val popupAccent = forestPalette?.sageAccent ?: tokens.accent
+        val popupOnAccent = forestPalette?.onPlayButton ?: tokens.onAccent
+        val popupTitleColor = forestPalette?.titleText ?: tokens.fgPrimary
+        val popupSecondaryColor = forestPalette?.secondaryText ?: tokens.fgSecondary
+        val popupActionBg = forestPalette?.glassSurfaceElevated
+            ?: if (tokens.isDark) Color.White.copy(alpha = 0.08f) else tokens.bgOverlay
+        val popupActionBorder = forestPalette?.glassBorder
+            ?: if (tokens.isDark) Color.White.copy(alpha = 0.14f) else tokens.hairlineDefault
+
+        val playlistDetailContent: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 22.dp, vertical = if (forestPalette != null) 20.dp else 14.dp)
             ) {
+                if (forestPalette == null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(bottom = 14.dp)
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -988,8 +1060,10 @@ fun LibraryScreen(
                 ) {
                     PlaylistCoverBanner(
                         tracks = tracks,
-                        modifier = Modifier.size(76.dp),
-                        cornerRadius = 16.dp
+                        modifier = Modifier
+                            .size(if (forestPalette != null) 78.dp else 72.dp)
+                            .border(1.dp, popupActionBorder, SquircleShape(18.dp)),
+                        cornerRadius = 18.dp
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -998,8 +1072,12 @@ fun LibraryScreen(
                         ) {
                             Text(
                                 text = openedPlaylist.name,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = tokens.fgPrimary,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.headlineSmall.fontFamily,
+                                    fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold,
+                                    fontSize = if (forestPalette != null) 24.sp else MaterialTheme.typography.headlineSmall.fontSize
+                                ),
+                                color = popupTitleColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -1007,20 +1085,21 @@ fun LibraryScreen(
                             if (smartCfg != null) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = tokens.accentTint
+                                    color = forestPalette?.sageAccentSoft ?: tokens.accentTint,
+                                    border = if (forestPalette != null) BorderStroke(1.dp, forestPalette.glassBorderActive) else null
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(11.dp))
-                                        Text("SMART", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = tokens.accent)
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = popupAccent, modifier = Modifier.size(11.dp))
+                                        Text("SMART", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = popupAccent)
                                     }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             text = if (smartCfg != null) {
                                 "${tracks.size} songs · ${smartCfg.timeWindow.label} · ${if (smartCfg.keepUpdated) "Auto-updates weekly" else "Snapshot"}"
@@ -1028,7 +1107,7 @@ fun LibraryScreen(
                                 "${tracks.size} songs" + if (openedPlaylist.description.isNotBlank()) " · ${openedPlaylist.description}" else ""
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = tokens.fgSecondary,
+                            color = popupSecondaryColor,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1037,7 +1116,7 @@ fun LibraryScreen(
                         Icon(
                             imageVector = Icons.Rounded.Share,
                             contentDescription = "Share playlist",
-                            tint = tokens.accent
+                            tint = popupAccent
                         )
                     }
                     IconButton(
@@ -1049,11 +1128,20 @@ fun LibraryScreen(
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete playlist",
-                            tint = tokens.fgTertiary
+                            tint = popupSecondaryColor
                         )
                     }
+                    if (forestPalette != null) {
+                        IconButton(onClick = { openedPlaylistId = null }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close",
+                                tint = popupSecondaryColor
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1069,21 +1157,21 @@ fun LibraryScreen(
                         },
                         enabled = tracks.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = tokens.accent,
-                            contentColor = tokens.onAccent
+                            containerColor = popupAccent,
+                            contentColor = popupOnAccent
                         ),
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
+                            .height(44.dp)
                     ) {
                         Icon(
                             imageVector = if (isPlaylistPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(5.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (isPlaylistPlaying) "Pause" else "Play",
                             fontWeight = FontWeight.Bold,
@@ -1101,14 +1189,14 @@ fun LibraryScreen(
                     ) {
                         Surface(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
                                 .clickable(enabled = enabled, onClick = onClick),
                             shape = CircleShape,
-                            color = if (highlighted) tokens.accentTint else tokens.bgElevated,
+                            color = if (highlighted) (forestPalette?.sageAccentSoft ?: tokens.accentTint) else popupActionBg,
                             border = BorderStroke(
                                 1.dp,
-                                if (highlighted) tokens.accent else tokens.hairlineStrong
+                                if (highlighted) (forestPalette?.glassBorderActive ?: tokens.accent) else popupActionBorder
                             )
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1308,6 +1396,62 @@ fun LibraryScreen(
                 }
                 Spacer(Modifier.height(16.dp))
             }
+        }
+
+        if (forestPalette != null) {
+            Dialog(
+                onDismissRequest = { openedPlaylistId = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth(0.92f)
+                        .heightIn(max = 660.dp),
+                    shape = SquircleShape(28.dp),
+                    color = forestPalette.bgTop,
+                    border = BorderStroke(1.dp, forestPalette.glassBorder),
+                    shadowElevation = 22.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(forestPalette.bgTop, forestPalette.bgMid, forestPalette.bgBottom)
+                                )
+                            )
+                    ) {
+                        playlistDetailContent()
+                    }
+                }
+            }
+        } else {
+            ModalBottomSheet(
+                onDismissRequest = { openedPlaylistId = null },
+                sheetState = sheetState,
+                sheetMaxWidth = if (screenWidthDp >= 760) 860.dp else 640.dp,
+                shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+                containerColor = tokens.accentBackground.bgBottom,
+                contentColor = tokens.fgPrimary,
+                dragHandle = null
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    tokens.accentBackground.bgTop,
+                                    tokens.accentBackground.bgMid,
+                                    tokens.accentBackground.bgBottom
+                                )
+                            )
+                        )
+                        .navigationBarsPadding()
+                ) {
+                    playlistDetailContent()
+                }
             }
         }
     }
@@ -1368,15 +1512,23 @@ private fun LibraryShortcutPill(
     isSelected: Boolean = false
 ) {
     val tokens = LocalShadeTokens.current
-    val glassFill = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.85f)
-    val glassBorder = if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
+    val forestPalette = LocalLargeScreenForestPalette.current
+    val glassFill = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.85f)
+    val glassBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
+    val selectedBg = forestPalette?.sageAccentSoft ?: tokens.accent
+    val selectedBorder = if (forestPalette != null) BorderStroke(1.dp, forestPalette.glassBorderActive) else null
+    val activeIconTint = forestPalette?.sageAccent ?: tokens.onAccent
+    val activeTextColor = forestPalette?.titleText ?: tokens.onAccent
     Surface(
         modifier = modifier
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,
-        color = if (isSelected) tokens.accent else glassFill,
-        border = if (isSelected) null else BorderStroke(1.dp, glassBorder)
+        color = if (isSelected) selectedBg else glassFill,
+        border = if (isSelected) selectedBorder else BorderStroke(1.dp, glassBorder),
+        shadowElevation = if (tokens.isDark) 0.dp else 1.dp
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1388,24 +1540,27 @@ private fun LibraryShortcutPill(
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isSelected) tokens.onAccent.copy(alpha = 0.16f)
-                        else tokens.accent.copy(alpha = 0.15f)
+                        if (isSelected) {
+                            forestPalette?.sageAccent?.copy(alpha = 0.22f) ?: tokens.onAccent.copy(alpha = 0.16f)
+                        } else {
+                            forestPalette?.sageAccentSoft ?: tokens.accent.copy(alpha = 0.15f)
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (isSelected) tokens.onAccent else tokens.accent,
+                    tint = if (isSelected) activeIconTint else (forestPalette?.sageAccent ?: tokens.accent),
                     modifier = Modifier.size(16.dp)
                 )
             }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = if (isSelected) tokens.onAccent else tokens.fgPrimary,
+                color = if (isSelected) activeTextColor else (forestPalette?.secondaryText ?: tokens.fgPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -1415,8 +1570,11 @@ private fun LibraryShortcutPill(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(
-                            if (isSelected) tokens.onAccent.copy(alpha = 0.16f)
-                            else Color.White.copy(alpha = if (tokens.isDark) 0.09f else 0.0f)
+                            if (isSelected) {
+                                forestPalette?.sageAccent?.copy(alpha = 0.22f) ?: tokens.onAccent.copy(alpha = 0.16f)
+                            } else {
+                                Color.White.copy(alpha = if (tokens.isDark) 0.09f else 0.0f)
+                            }
                         )
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     contentAlignment = Alignment.Center
@@ -1424,7 +1582,7 @@ private fun LibraryShortcutPill(
                     Text(
                         text = count.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isSelected) tokens.onAccent else tokens.fgSecondary
+                        color = if (isSelected) activeTextColor else (forestPalette?.secondaryText ?: tokens.fgSecondary)
                     )
                 }
             }
@@ -1448,13 +1606,14 @@ private fun LibraryPlaylistCard(
             .clickable(onClick = onOpen)
             .testTag("library_playlist_card_${playlist.id}"),
         shape = SquircleShape(22.dp),
-        color = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.85f),
+        color = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.96f),
         border = BorderStroke(
             1.dp,
             if (isSmart) tokens.accent.copy(alpha = 0.42f)
             else if (tokens.isDark) Color.White.copy(alpha = 0.13f)
-            else tokens.hairlineSubtle
-        )
+            else tokens.hairlineDefault
+        ),
+        shadowElevation = if (tokens.isDark) 0.dp else 2.dp
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Box(modifier = Modifier.fillMaxWidth()) {

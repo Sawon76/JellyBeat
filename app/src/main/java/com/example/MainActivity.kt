@@ -107,6 +107,7 @@ import com.example.ui.components.ImportPlaylistSheet
 import com.example.ui.components.ShareJellyBeatPlaylistSheet
 import com.example.ui.components.JellyBeatBottomDock
 import com.example.ui.components.LargeScreenShell
+import com.example.ui.components.LocalLargeScreenForestPalette
 import com.example.ui.components.LiquidGlassFrostedSheet
 import com.example.ui.components.ListenIdentifySheet
 import com.example.ui.components.ListenTogetherSheet
@@ -114,6 +115,7 @@ import com.example.ui.components.LocalLiquidGlassBackdrop
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.TrackOptionsSheet
 import com.example.ui.components.liquidGlassBackdropSource
+import com.example.ui.components.rememberForestGlassPalette
 import com.example.ui.components.rememberLiquidGlassBackdropState
 import com.example.ui.screens.ArtistOnboardingScreen
 import com.example.ui.screens.EqualizerScreen
@@ -129,6 +131,7 @@ import com.example.ui.screens.StatsScreen
 import com.example.ui.theme.AccentGradientBackdrop
 import com.example.ui.theme.AppIconManager
 import com.example.ui.theme.LocalShadeTokens
+import com.example.ui.theme.ShadeThemePreset
 import com.example.ui.theme.ShadeTubeTheme
 import com.example.update.AppUpdateManager
 import java.util.Locale
@@ -622,10 +625,12 @@ fun ShadeTubeApp(
                                             settings = settings,
                                             recentTracks = recentHistory,
                                             savedPlaylistNames = savedPlaylistNames,
+                                            likedTrackIds = likedTrackIds,
                                             artistAvatars = artistAvatars,
                                             onPlayTrack = { track, queue -> viewModel.playTrack(track, queue, PlayOrigin.HOME) },
                                             onTogglePlayPause = viewModel::togglePlayPause,
                                             onPlayArtist = viewModel::playFavoriteArtist,
+                                            onToggleLike = viewModel::toggleLike,
                                             onDislikeTrack = { track -> viewModel.dislikeTrack(track) },
                                             onPlayNextPlaylist = viewModel::playNextCollection,
                                             onAddPlaylistToQueue = viewModel::addCollectionToQueue,
@@ -857,34 +862,53 @@ fun ShadeTubeApp(
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides dockBackdropState) {
                 if (useRail) {
                     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
-                    val playlistTracks by viewModel.playlistTracks.collectAsStateWithLifecycle()
+                    val homeState by viewModel.homeState.collectAsStateWithLifecycle()
+                    val searchState by viewModel.searchState.collectAsStateWithLifecycle()
+                    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
                     val upcomingQueue = remember(queueState) {
                         queueState.tracks.drop((queueState.currentIndex + 1).coerceAtLeast(0))
+                    }
+                    val fallbackTracks = remember(homeState.daylistTracks, homeState.shelves) {
+                        (homeState.daylistTracks + homeState.shelves.flatMap { it.tracks })
+                            .distinctBy { it.id }
                     }
                     LargeScreenShell(
                         windowClass = windowClass,
                         currentRoute = currentRoute,
+                        userName = settings.userName,
+                        isDarkTheme = tokens.isDark,
+                        eqEnabled = settings.eqEnabled,
+                        searchQuery = searchState.query,
+                        isPrivateSearchMode = searchState.privateSearchMode,
                         appIconPreset = settings.appIconPreset,
                         playback = playback,
                         positionFlow = viewModel.playbackPositionMs,
-                        likedCount = likedTrackIds.size,
+                        lyricsState = lyricsState,
+                        lyricsOffsetMs = settings.lyricsOffsetMs,
                         likedTrackIds = likedTrackIds,
-                        playlists = playlists,
-                        playlistTracks = playlistTracks,
-                        downloadedCount = downloadedTrackIds.size,
                         recentTracks = recentHistory,
                         upcomingQueue = upcomingQueue,
+                        fallbackTracks = fallbackTracks,
                         hasAppUpdate = updateState.availableUpdate != null,
-                        showNowPlaying = showNowPlaying,
+                        isListenTogetherPaired = listenTogetherState.isPaired,
+                        isListenTogetherPartnerOnline = listenTogetherState.partnerOnline,
                         onNavigate = navigateTopLevel,
+                        onSearchQueryChange = viewModel::updateSearchQuery,
+                        onSubmitSearch = viewModel::submitSearch,
+                        onTogglePrivateSearchMode = viewModel::toggleSearchPrivateMode,
+                        onOpenListenIdentify = { showListenIdentifySheet = true },
                         onOpenEqualizer = { navController.navigate(ROUTE_EQUALIZER) },
                         onOpenStats = { navController.navigate(ROUTE_STATS) },
                         onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
-                        onCreatePlaylist = {
-                            navigateTopLevel(ROUTE_LIBRARY)
-                            createPlaylistTriggerNonce++
+                        onOpenListenTogether = { showListenTogetherSheet = true },
+                        onToggleTheme = {
+                            val nextPreset = if (tokens.isDark) {
+                                ShadeThemePreset.CALM_LIGHT
+                            } else {
+                                ShadeThemePreset.CALM
+                            }
+                            viewModel.setTheme(nextPreset)
                         },
-                        onOpenLibraryTab = { navigateTopLevel(ROUTE_LIBRARY) },
                         onPlayTrack = { track, queue -> viewModel.playTrack(track, queue, PlayOrigin.HOME) },
                         onToggleLike = viewModel::toggleLike,
                         onTogglePlayPause = viewModel::togglePlayPause,
@@ -894,8 +918,9 @@ fun ShadeTubeApp(
                         onCycleRepeat = viewModel::cycleRepeatMode,
                         onSeekTo = viewModel::seekTo,
                         onSetVolume = viewModel::setVolume,
-                        onOpenQueue = { showMiniQueueSheet = true },
-                        onOpenNowPlaying = { showNowPlaying = true },
+                        onNudgeLyricsOffset = viewModel::nudgeLyricsOffset,
+                        onResetLyricsOffset = viewModel::resetLyricsOffset,
+                        onTrackMore = { optionsTrack = it },
                         centerContent = mainNavHost
                     )
                 } else {
@@ -914,9 +939,10 @@ fun ShadeTubeApp(
                                 mainNavHost()
                             }
 
-                            // Smooth black-to-transparent gradient from screen bottom to the top of the dock
+                            // Smooth bottom scrim matching current dark or light theme
                             if (showPrimaryNav) {
                                 val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                                val scrimBase = if (tokens.isDark) Color.Black else tokens.accentBackground.bgBottom
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -925,9 +951,9 @@ fun ShadeTubeApp(
                                         .background(
                                             Brush.verticalGradient(
                                                 0.0f to Color.Transparent,
-                                                0.35f to Color.Black.copy(alpha = 0.28f),
-                                                0.70f to Color.Black.copy(alpha = 0.72f),
-                                                1.0f to Color.Black
+                                                0.35f to scrimBase.copy(alpha = if (tokens.isDark) 0.28f else 0.45f),
+                                                0.70f to scrimBase.copy(alpha = if (tokens.isDark) 0.72f else 0.85f),
+                                                1.0f to scrimBase
                                             )
                                         )
                                 )
@@ -1058,11 +1084,32 @@ fun ShadeTubeApp(
                     onDismissRequest = { showMiniQueueSheet = false },
                     sheetState = queueSheetState,
                     shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
-                    containerColor = Color.Transparent,
+                    containerColor = tokens.accentBackground.bgBottom,
                     contentColor = tokens.fgPrimary,
                     dragHandle = null
                 ) {
-                    LiquidGlassFrostedSheet(backdropState = dockBackdropState) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        tokens.accentBackground.bgTop,
+                                        tokens.accentBackground.bgMid,
+                                        tokens.accentBackground.bgBottom
+                                    )
+                                )
+                            )
+                            .navigationBarsPadding(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 12.dp, bottom = 6.dp)
+                                .size(width = 38.dp, height = 4.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                        )
                         QueueManagementPane(
                             queueState = queueState,
                             isPlaying = playback.isPlaying,
@@ -1102,38 +1149,41 @@ fun ShadeTubeApp(
                     .padding(bottom = if (showNowPlaying) 12.dp else 80.dp)
             )
 
-            // Track Action Bottom Sheet
+            // Track Action Bottom Sheet / Large-Screen Dialog
             optionsTrack?.let { tr ->
                 val resolvedLang = trackMetadata[tr.id]?.let {
                     com.example.model.TrackLanguage.fromCode(it.language)
                 } ?: tr.language
-                TrackOptionsSheet(
-                    track = tr,
-                    isLiked = tr.id in likedTrackIds,
-                    isDownloaded = tr.id in downloadedTrackIds,
-                    downloadTask = activeDownloads[tr.id],
-                    playlists = playlists,
-                    onDismiss = { optionsTrack = null },
-                    onToggleLike = { viewModel.toggleLike(tr) },
-                    onDownload = { viewModel.downloadTrack(tr) },
-                    onCancelDownload = { viewModel.cancelDownload(tr.id) },
-                    onRemoveDownload = { viewModel.removeDownload(tr) },
-                    isPinnedInSmartDownloads = tr.id in settings.pinnedSmartTrackIds,
-                    onTogglePinSmart = { viewModel.togglePinSmartTrack(tr) },
-                    onExcludeSmart = { viewModel.blockSmartTrack(tr) },
-                    currentLanguage = resolvedLang,
-                    onReportWrongLanguage = { chosen ->
-                        viewModel.reportWrongTrackLanguage(tr, chosen)
-                    },
-                    onPlayNext = { viewModel.playNext(tr) },
-                    onAddToQueue = { viewModel.addToQueue(tr) },
-                    onStartSimilarMix = { viewModel.startSimilarMix(tr) },
-                    onAddToPlaylist = { pl -> viewModel.addTrackToPlaylist(pl.id, pl.name, tr) },
-                    onCreatePlaylistAndAdd = { name ->
-                        viewModel.createPlaylistAndAddTrack(name, tr)
-                    },
-                    onBlockArtist = { viewModel.blockArtist(tr.artist) }
-                )
+                val largePalette = if (useRail) rememberForestGlassPalette() else null
+                CompositionLocalProvider(LocalLargeScreenForestPalette provides largePalette) {
+                    TrackOptionsSheet(
+                        track = tr,
+                        isLiked = tr.id in likedTrackIds,
+                        isDownloaded = tr.id in downloadedTrackIds,
+                        downloadTask = activeDownloads[tr.id],
+                        playlists = playlists,
+                        onDismiss = { optionsTrack = null },
+                        onToggleLike = { viewModel.toggleLike(tr) },
+                        onDownload = { viewModel.downloadTrack(tr) },
+                        onCancelDownload = { viewModel.cancelDownload(tr.id) },
+                        onRemoveDownload = { viewModel.removeDownload(tr) },
+                        isPinnedInSmartDownloads = tr.id in settings.pinnedSmartTrackIds,
+                        onTogglePinSmart = { viewModel.togglePinSmartTrack(tr) },
+                        onExcludeSmart = { viewModel.blockSmartTrack(tr) },
+                        currentLanguage = resolvedLang,
+                        onReportWrongLanguage = { chosen ->
+                            viewModel.reportWrongTrackLanguage(tr, chosen)
+                        },
+                        onPlayNext = { viewModel.playNext(tr) },
+                        onAddToQueue = { viewModel.addToQueue(tr) },
+                        onStartSimilarMix = { viewModel.startSimilarMix(tr) },
+                        onAddToPlaylist = { pl -> viewModel.addTrackToPlaylist(pl.id, pl.name, tr) },
+                        onCreatePlaylistAndAdd = { name ->
+                            viewModel.createPlaylistAndAddTrack(name, tr)
+                        },
+                        onBlockArtist = { viewModel.blockArtist(tr.artist) }
+                    )
+                }
             }
 
             playlistPickerTrack?.let { tr ->
@@ -1151,46 +1201,43 @@ fun ShadeTubeApp(
                 )
             }
 
-            if (showImportPlaylistSheet) {
-                ImportPlaylistSheet(
-                    initialSharedUrl = pendingImportUrl,
-                    onSavePlaylist = { name, desc, tracks ->
-                        viewModel.saveImportedPlaylist(name, desc, tracks)
-                    },
-                    onDismiss = {
-                        showImportPlaylistSheet = false
-                        pendingImportUrl = null
-                    }
-                )
-            }
-
-            if (showOfflineImportSheet) {
+            if (showImportPlaylistSheet || showOfflineImportSheet) {
                 val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
                 val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
                 val likedTracks by viewModel.likedTracks.collectAsStateWithLifecycle()
                 val allLibraryTracks = remember(localTracks, downloadedTracks, likedTracks) {
                     (localTracks + downloadedTracks + likedTracks).distinctBy { it.id }
                 }
-                ImportJellyBeatPlaylistSheet(
-                    initialPayload = pendingOfflinePayload,
-                    initialError = pendingOfflineError,
-                    existingPlaylists = playlists,
-                    localLibraryTracks = allLibraryTracks,
-                    hideShortSongsEnabled = settings.hideShortSongsEnabled,
-                    minSongDurationMs = settings.minSongDurationMs,
-                    onConfirmImport = { name, tracks, mergePlaylistId ->
-                        if (mergePlaylistId != null) {
-                            tracks.forEach { t -> viewModel.addTrackToPlaylist(mergePlaylistId, name, t) }
-                        } else {
-                            viewModel.saveImportedPlaylist(name, "Imported offline playlist", tracks)
+                val largePalette = if (useRail) rememberForestGlassPalette() else null
+                CompositionLocalProvider(LocalLargeScreenForestPalette provides largePalette) {
+                    ImportPlaylistSheet(
+                        initialSharedUrl = pendingImportUrl,
+                        initialTab = if (showOfflineImportSheet && pendingImportUrl.isNullOrBlank()) 1 else 0,
+                        initialOfflinePayload = pendingOfflinePayload,
+                        initialOfflineError = pendingOfflineError,
+                        existingPlaylists = playlists,
+                        localLibraryTracks = allLibraryTracks,
+                        hideShortSongsEnabled = settings.hideShortSongsEnabled,
+                        minSongDurationMs = settings.minSongDurationMs,
+                        onSavePlaylist = { name, desc, tracks ->
+                            viewModel.saveImportedPlaylist(name, desc, tracks)
+                        },
+                        onConfirmOfflineImport = { name, tracks, mergePlaylistId ->
+                            if (mergePlaylistId != null) {
+                                tracks.forEach { t -> viewModel.addTrackToPlaylist(mergePlaylistId, name, t) }
+                            } else {
+                                viewModel.saveImportedPlaylist(name, "Imported offline playlist", tracks)
+                            }
+                        },
+                        onDismiss = {
+                            showImportPlaylistSheet = false
+                            showOfflineImportSheet = false
+                            pendingImportUrl = null
+                            pendingOfflinePayload = null
+                            pendingOfflineError = null
                         }
-                    },
-                    onDismiss = {
-                        showOfflineImportSheet = false
-                        pendingOfflinePayload = null
-                        pendingOfflineError = null
-                    }
-                )
+                    )
+                }
             }
 
             if (showListenIdentifySheet) {
@@ -1202,51 +1249,57 @@ fun ShadeTubeApp(
                 }
                 val wasPlayingSnapshot = remember { playback.isPlaying }
 
-                ListenIdentifySheet(
-                    wasPlayingBeforeOpen = wasPlayingSnapshot,
-                    libraryTracks = allLibraryTracks,
-                    onPausePlaybackForMic = {
-                        if (viewModel.playback.value.isPlaying) {
-                            viewModel.togglePlayPause()
-                        }
-                    },
-                    onResumePlaybackAfterMic = {
-                        if (!viewModel.playback.value.isPlaying) {
-                            viewModel.togglePlayPause()
-                        }
-                    },
-                    onPlayLibraryTrack = { matched ->
-                        viewModel.playTrack(matched, allLibraryTracks)
-                    },
-                    onSearchRecognizedTrack = { query ->
-                        viewModel.updateSearchQuery(query)
-                        viewModel.submitSearch(query)
-                        navigateTopLevel(ROUTE_SEARCH)
-                    },
-                    onDismiss = { showListenIdentifySheet = false }
-                )
+                val largePalette = if (useRail) rememberForestGlassPalette() else null
+                CompositionLocalProvider(LocalLargeScreenForestPalette provides largePalette) {
+                    ListenIdentifySheet(
+                        wasPlayingBeforeOpen = wasPlayingSnapshot,
+                        libraryTracks = allLibraryTracks,
+                        onPausePlaybackForMic = {
+                            if (viewModel.playback.value.isPlaying) {
+                                viewModel.togglePlayPause()
+                            }
+                        },
+                        onResumePlaybackAfterMic = {
+                            if (!viewModel.playback.value.isPlaying) {
+                                viewModel.togglePlayPause()
+                            }
+                        },
+                        onPlayLibraryTrack = { matched ->
+                            viewModel.playTrack(matched, allLibraryTracks)
+                        },
+                        onSearchRecognizedTrack = { query ->
+                            viewModel.updateSearchQuery(query)
+                            viewModel.submitSearch(query)
+                            navigateTopLevel(ROUTE_SEARCH)
+                        },
+                        onDismiss = { showListenIdentifySheet = false }
+                    )
+                }
             }
 
             if (showListenTogetherSheet) {
-                ListenTogetherSheet(
-                    state = listenTogetherState,
-                    onCreateRoom = viewModel::createListenTogetherRoom,
-                    onJoinRoom = viewModel::joinListenTogetherRoom,
-                    onLeaveRoom = viewModel::leaveListenTogetherRoom,
-                    onRevokeRoom = viewModel::revokeListenTogetherRoom,
-                    onToggleSyncPaused = viewModel::setListenTogetherSyncPaused,
-                    onToggleSharePlaylists = viewModel::setListenTogetherSharePlaylists,
-                    onPlayPartnerPlaylist = { playlist ->
-                        playlist.tracks.firstOrNull()?.let { first ->
-                            viewModel.playTrack(first, playlist.tracks)
-                        }
-                    },
-                    onSavePartnerPlaylist = { playlist ->
-                        viewModel.savePartnerPlaylist(playlist, listenTogetherState.partnerName)
-                    },
-                    onClearMessages = viewModel::clearListenTogetherMessages,
-                    onDismiss = { showListenTogetherSheet = false }
-                )
+                val largePalette = if (useRail) rememberForestGlassPalette() else null
+                CompositionLocalProvider(LocalLargeScreenForestPalette provides largePalette) {
+                    ListenTogetherSheet(
+                        state = listenTogetherState,
+                        onCreateRoom = viewModel::createListenTogetherRoom,
+                        onJoinRoom = viewModel::joinListenTogetherRoom,
+                        onLeaveRoom = viewModel::leaveListenTogetherRoom,
+                        onRevokeRoom = viewModel::revokeListenTogetherRoom,
+                        onToggleSyncPaused = viewModel::setListenTogetherSyncPaused,
+                        onToggleSharePlaylists = viewModel::setListenTogetherSharePlaylists,
+                        onPlayPartnerPlaylist = { playlist ->
+                            playlist.tracks.firstOrNull()?.let { first ->
+                                viewModel.playTrack(first, playlist.tracks)
+                            }
+                        },
+                        onSavePartnerPlaylist = { playlist ->
+                            viewModel.savePartnerPlaylist(playlist, listenTogetherState.partnerName)
+                        },
+                        onClearMessages = viewModel::clearListenTogetherMessages,
+                        onDismiss = { showListenTogetherSheet = false }
+                    )
+                }
             }
         }
     }

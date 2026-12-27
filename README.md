@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v7.1.0%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v7.2.0%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-7.1.0-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-7.2.0-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,14 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v7.1.0** (latest update: **Accurate Language Classification & Auto-Playlists, Similar-Song Autoplay Queue, Redesigned Home UI with Skeleton Loading, and Large-Screen Spatial UI**):*
+*Everything included up to **v7.2.0** (latest update: **Forest-Glass Large-Screen UI, Redesigned Now Playing, Unified Playlist Import, Cohesive Popups, and Refined Calm Light Mode**):*
+
+### 🚀 Highlights in v7.2.0
+- **Calm forest-green large-screen UI:** Redesigned 3-column laptop & adaptive tablet workspace with live top-bar search, Up Next rail/drawer, and synced lyrics inside the main player
+- **Redesigned mobile Now Playing:** Unified accent-synced backdrop across Song, Lyrics, and Queue tabs with framed album art and the rotating scalloped play button
+- **Unified Playlist Import:** Merged YouTube/Spotify link import and From Friend (`.jellybeat` file, share code, QR) into one tabbed Import popup
+- **Consistent popups & dialogs:** Redesigned Listen Together, Listen & Identify, Playlist Detail, Create Smart Playlist, Track Options, Add to Playlist, Queue, and Sleep popups for both phones and large screens
+- **Refined Calm Light mode & Theme Studio:** Simplified Theme Studio to Calm Dark & Calm Light with an eye-friendly warm-stone palette, soft layer shadows, and improved Lyrics, Queue, and dock legibility
 
 ### 🚀 Highlights in v7.1.0
 - **Accurate language classification & auto-playlists:** Multi-stage language detection (manual override, metadata, lyrics, script) with a **"Wrong language?"** option on every track, strict language filtering (English, Hindi & Bangla Favorites), and new personalized mixes (Daily Mixes, Discover Weekly, On Repeat, Rediscover, Mood, Time-of-Day, Decade & Genre) with offline caching

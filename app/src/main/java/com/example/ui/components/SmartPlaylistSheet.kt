@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,10 +75,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.SmartPlaylistSize
 import com.example.data.local.SmartTimeWindow
 import com.example.data.repository.ArtistSuggestion
@@ -126,6 +131,7 @@ fun SmartPlaylistCreatorSheet(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val config = LocalConfiguration.current
     val screenWidthDp = config.screenWidthDp
@@ -186,24 +192,12 @@ fun SmartPlaylistCreatorSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = {
-            onClearPreview()
-            onDismiss()
-        },
-        sheetState = sheetState,
-        sheetMaxWidth = sheetMaxWidth,
-        shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = Color.Transparent,
-        contentColor = tokens.fgPrimary,
-        dragHandle = null
-    ) {
-        LiquidGlassFrostedSheet {
+    val sheetInnerContent: @Composable () -> Unit = {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp)
+                .padding(top = if (forestPalette != null) 20.dp else 0.dp, bottom = 20.dp)
         ) {
             val isTablet = maxWidth >= 600.dp
 
@@ -313,8 +307,8 @@ fun SmartPlaylistCreatorSheet(
                             Surface(
                                 modifier = Modifier.weight(0.88f),
                                 shape = SquircleShape(20.dp),
-                                color = tokens.bgElevated,
-                                border = BorderStroke(1.dp, tokens.hairlineSubtle)
+                                color = forestPalette?.glassSurfaceElevated ?: tokens.bgElevated,
+                                border = BorderStroke(1.dp, forestPalette?.glassBorder ?: tokens.hairlineSubtle)
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -324,7 +318,7 @@ fun SmartPlaylistCreatorSheet(
                                     Text(
                                         text = "RANKING & RULES",
                                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                                        color = tokens.accent
+                                        color = forestPalette?.sageAccent ?: tokens.accent
                                     )
                                     Spacer(Modifier.height(10.dp))
                                     SmartRankingRulesControls(
@@ -634,8 +628,8 @@ fun SmartPlaylistCreatorSheet(
                                 },
                                 enabled = editableTracks.isNotEmpty(),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = tokens.accent,
-                                    contentColor = tokens.onAccent
+                                    containerColor = forestPalette?.sageAccent ?: tokens.accent,
+                                    contentColor = forestPalette?.onPlayButton ?: tokens.onAccent
                                 ),
                                 shape = CircleShape,
                                 modifier = Modifier.weight(0.6f).height(46.dp)
@@ -647,6 +641,78 @@ fun SmartPlaylistCreatorSheet(
                 }
             }
         }
+    }
+
+    if (forestPalette != null) {
+        Dialog(
+            onDismissRequest = {
+                onClearPreview()
+                onDismiss()
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 780.dp)
+                    .fillMaxWidth(0.92f)
+                    .heightIn(max = 640.dp),
+                shape = SquircleShape(28.dp),
+                color = forestPalette.bgTop,
+                border = BorderStroke(1.dp, forestPalette.glassBorder),
+                shadowElevation = 22.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(forestPalette.bgTop, forestPalette.bgMid, forestPalette.bgBottom)
+                            )
+                        )
+                ) {
+                    sheetInnerContent()
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = {
+                onClearPreview()
+                onDismiss()
+            },
+            sheetState = sheetState,
+            sheetMaxWidth = sheetMaxWidth,
+            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = tokens.accentBackground.bgBottom,
+            contentColor = tokens.fgPrimary,
+            dragHandle = null
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                tokens.accentBackground.bgTop,
+                                tokens.accentBackground.bgMid,
+                                tokens.accentBackground.bgBottom
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 12.dp, bottom = 10.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                )
+                sheetInnerContent()
+            }
         }
     }
 }
@@ -682,32 +748,36 @@ private fun ArtistSearchBar(
     onQueryChange: (String) -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     OutlinedTextField(
         value = searchQuery,
         onValueChange = onQueryChange,
-        placeholder = { Text("Search artists...", color = tokens.fgTertiary) },
-        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = tokens.fgSecondary) },
+        placeholder = { Text("Search artists...", color = forestPalette?.secondaryText ?: tokens.fgTertiary) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = forestPalette?.secondaryText ?: tokens.fgSecondary) },
         trailingIcon = {
             when {
                 isSearchingArtists -> CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
-                    color = tokens.accent
+                    color = forestPalette?.sageAccent ?: tokens.accent
                 )
                 searchQuery.isNotEmpty() -> IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = tokens.fgSecondary)
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = forestPalette?.secondaryText ?: tokens.fgSecondary)
                 }
             }
         },
         singleLine = true,
         shape = CircleShape,
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = tokens.bgElevated,
-            unfocusedContainerColor = tokens.bgElevated,
-            focusedBorderColor = tokens.accent,
-            unfocusedBorderColor = tokens.hairlineSubtle,
-            focusedTextColor = tokens.fgPrimary,
-            unfocusedTextColor = tokens.fgPrimary
+            focusedContainerColor = forestPalette?.glassSurfaceElevated
+                ?: if (tokens.isDark) Color.White.copy(alpha = 0.06f) else tokens.bgElevated,
+            unfocusedContainerColor = forestPalette?.glassSurfaceElevated
+                ?: if (tokens.isDark) Color.White.copy(alpha = 0.06f) else tokens.bgElevated,
+            focusedBorderColor = forestPalette?.glassBorderActive ?: tokens.accent,
+            unfocusedBorderColor = forestPalette?.glassBorder
+                ?: if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineSubtle,
+            focusedTextColor = forestPalette?.titleText ?: tokens.fgPrimary,
+            unfocusedTextColor = forestPalette?.titleText ?: tokens.fgPrimary
         ),
         modifier = Modifier.fillMaxWidth()
     )
@@ -754,10 +824,11 @@ private fun SmartRankingRulesControls(
     onKeepUpdatedChange: (Boolean) -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     Text(
         text = "Recency window",
         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = tokens.fgPrimary
+        color = forestPalette?.titleText ?: tokens.fgPrimary
     )
     Spacer(Modifier.height(6.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -769,8 +840,11 @@ private fun SmartRankingRulesControls(
                     .clip(CircleShape)
                     .clickable { onTimeWindowChange(w) },
                 shape = CircleShape,
-                color = if (active) tokens.accent else tokens.bgRaised,
-                border = BorderStroke(1.dp, if (active) tokens.accent else tokens.hairlineSubtle)
+                color = if (active) (forestPalette?.sageAccentSoft ?: tokens.accent) else (forestPalette?.glassSurface ?: tokens.bgRaised),
+                border = BorderStroke(
+                    1.dp,
+                    if (active) (forestPalette?.glassBorderActive ?: tokens.accent) else (forestPalette?.glassBorder ?: tokens.hairlineSubtle)
+                )
             ) {
                 Box(
                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
@@ -779,7 +853,7 @@ private fun SmartRankingRulesControls(
                     Text(
                         text = w.label,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (active) tokens.onAccent else tokens.fgSecondary,
+                        color = if (active) (forestPalette?.titleText ?: tokens.onAccent) else (forestPalette?.secondaryText ?: tokens.fgSecondary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -793,7 +867,7 @@ private fun SmartRankingRulesControls(
     Text(
         text = "Playlist length",
         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = tokens.fgPrimary
+        color = forestPalette?.titleText ?: tokens.fgPrimary
     )
     Spacer(Modifier.height(6.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -805,8 +879,11 @@ private fun SmartRankingRulesControls(
                     .clip(CircleShape)
                     .clickable { onSizeOptionChange(sz) },
                 shape = CircleShape,
-                color = if (active) tokens.accent else tokens.bgRaised,
-                border = BorderStroke(1.dp, if (active) tokens.accent else tokens.hairlineSubtle)
+                color = if (active) (forestPalette?.sageAccentSoft ?: tokens.accent) else (forestPalette?.glassSurface ?: tokens.bgRaised),
+                border = BorderStroke(
+                    1.dp,
+                    if (active) (forestPalette?.glassBorderActive ?: tokens.accent) else (forestPalette?.glassBorder ?: tokens.hairlineSubtle)
+                )
             ) {
                 Box(
                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
@@ -815,7 +892,7 @@ private fun SmartRankingRulesControls(
                     Text(
                         text = sz.label,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (active) tokens.onAccent else tokens.fgSecondary,
+                        color = if (active) (forestPalette?.titleText ?: tokens.onAccent) else (forestPalette?.secondaryText ?: tokens.fgSecondary),
                         maxLines = 1
                     )
                 }
@@ -1015,6 +1092,7 @@ private fun SmartArtistPickerRow(
     onClick: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val initials = remember(option.name) {
         option.name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "?" }
     }
@@ -1024,8 +1102,21 @@ private fun SmartArtistPickerRow(
             .clip(SquircleShape(14.dp))
             .clickable(onClick = onClick),
         shape = SquircleShape(14.dp),
-        color = if (isSelected) tokens.accentTint else tokens.bgElevated,
-        border = BorderStroke(1.dp, if (isSelected) tokens.accent else tokens.hairlineSubtle)
+        color = if (isSelected) {
+            forestPalette?.sageAccentSoft ?: tokens.accentTint
+        } else {
+            forestPalette?.glassSurfaceElevated
+                ?: if (tokens.isDark) Color.White.copy(alpha = 0.06f) else tokens.bgElevated
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) {
+                forestPalette?.glassBorderActive ?: tokens.accent
+            } else {
+                forestPalette?.glassBorder
+                    ?: if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineSubtle
+            }
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -1090,6 +1181,7 @@ private fun SmartOptionSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1097,13 +1189,13 @@ private fun SmartOptionSwitchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = tokens.fgPrimary)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.fgTertiary)
+            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = forestPalette?.titleText ?: tokens.fgPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = forestPalette?.secondaryText ?: tokens.fgTertiary)
         }
         LiquidGlassToggle(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            checkedTrackColor = tokens.accent
+            checkedTrackColor = forestPalette?.sageAccent ?: tokens.accent
         )
     }
 }

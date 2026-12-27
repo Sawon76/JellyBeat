@@ -63,12 +63,12 @@ object AccentBackgroundEngine {
         val autoOnAccent = pickBestOnAccent(accent)
 
         if (!isDark) {
-            // Light themes keep their crisp light base with a very subtle top accent wash
+            // Eye-friendly soft warm-stone light base (never harsh pure white) with gentle top accent tint
             val oklch = rgbToOklch(accent)
-            val lightTop = oklchToColor(Oklch(0.955, min(oklch.c * 0.14, 0.025), oklch.hDeg))
-            val lightMid = oklchToColor(Oklch(0.975, min(oklch.c * 0.06, 0.010), oklch.hDeg))
-            val lightBottom = Color(0xFFFCF9F8)
-            val lightGlow = oklchToColor(Oklch(0.92, min(oklch.c * 0.22, 0.045), oklch.hDeg), alpha = 0.45f)
+            val lightTop = oklchToColor(Oklch(0.895, min(oklch.c * 0.16, 0.026), oklch.hDeg))
+            val lightMid = oklchToColor(Oklch(0.918, min(oklch.c * 0.08, 0.014), oklch.hDeg))
+            val lightBottom = Color(0xFFEAE7E2)
+            val lightGlow = oklchToColor(Oklch(0.855, min(oklch.c * 0.24, 0.046), oklch.hDeg), alpha = 0.42f)
             val safeAccentText = ensureAccentTextContrast(accent, isDark = false, surfaces = listOf(baseCardSurface, lightTop))
             return AccentBackgroundPalette(
                 bgGlow = lightGlow,
@@ -78,7 +78,7 @@ object AccentBackgroundEngine {
                 accentText = safeAccentText,
                 onAccent = autoOnAccent,
                 cardSurface = baseCardSurface,
-                cardBorder = Color(0x14000000)
+                cardBorder = Color(0x221F2622)
             )
         }
 

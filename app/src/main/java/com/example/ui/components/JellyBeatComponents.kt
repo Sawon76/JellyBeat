@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import com.example.ui.theme.SquircleShape
@@ -96,7 +100,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1141,57 +1147,107 @@ fun TrackOptionsSheet(
     onReportWrongLanguage: ((TrackLanguage) -> Unit)? = null
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showPlaylistPicker by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
-    var newPlaylistName by remember { mutableStateOf("") }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = tokens.bgOverlay,
-        contentColor = tokens.fgPrimary
-    ) {
+    val effectiveAccent = forestPalette?.sageAccent ?: tokens.accent
+    val titleColor = forestPalette?.titleText ?: tokens.fgPrimary
+    val secondaryColor = forestPalette?.secondaryText ?: tokens.fgSecondary
+    val artistColor = forestPalette?.artistGreen ?: tokens.fgSecondary
+    val cardBg = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.06f) else tokens.bgOverlay
+    val cardBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
+
+    val optionsBody: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = if (forestPalette != null) 20.dp else 14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ShadeArtwork(
-                    url = track.artworkUrl,
-                    title = track.title,
-                    size = 52.dp,
-                    cornerRadius = 10.dp,
-                    source = track.source
+            if (forestPalette == null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 14.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.fgTertiary.copy(alpha = 0.36f))
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = tokens.fgPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.fgSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                val badge = if (track.bitrateKbps > 0) "${track.codecBadge} ${track.bitrateKbps}k" else track.codecBadge
-                CodecBadge(text = badge)
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(color = tokens.hairlineDefault)
-            Spacer(Modifier.height(8.dp))
+            // Track header card
+            Surface(
+                shape = SquircleShape(20.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ShadeArtwork(
+                        url = track.artworkUrl,
+                        title = track.title,
+                        size = 54.dp,
+                        cornerRadius = 13.dp,
+                        source = track.source
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.titleMedium.fontFamily,
+                                fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.SemiBold
+                            ),
+                            color = titleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = track.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = artistColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    val badge = if (track.bitrateKbps > 0) "${track.codecBadge} ${track.bitrateKbps}k" else track.codecBadge
+                    CodecBadge(text = badge)
+                    if (forestPalette != null) {
+                        Spacer(Modifier.width(4.dp))
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close",
+                                tint = secondaryColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
 
             SheetActionItem(
                 icon = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                 label = if (isLiked) "Remove from Favorites" else "Save to Favorites",
-                tint = if (isLiked) tokens.accent else tokens.fgPrimary,
+                tint = if (isLiked) effectiveAccent else titleColor,
+                highlighted = isLiked,
                 onClick = { onToggleLike(); onDismiss() }
             )
             if (track.source == TrackSource.MUSIC_CATALOG) {
@@ -1209,6 +1265,7 @@ fun TrackOptionsSheet(
                         SheetActionItem(
                             icon = Icons.Rounded.DeleteOutline,
                             label = "Remove offline download",
+                            tint = titleColor,
                             onClick = { onRemoveDownload(); onDismiss() }
                         )
                     }
@@ -1216,7 +1273,8 @@ fun TrackOptionsSheet(
                         SheetActionItem(
                             icon = Icons.Rounded.Download,
                             label = "Download for offline",
-                            tint = tokens.accent,
+                            tint = effectiveAccent,
+                            highlighted = true,
                             onClick = { onDownload(); onDismiss() }
                         )
                     }
@@ -1225,29 +1283,34 @@ fun TrackOptionsSheet(
             SheetActionItem(
                 icon = Icons.Rounded.QueuePlayNext,
                 label = "Play next",
+                tint = titleColor,
                 onClick = { onPlayNext(); onDismiss() }
             )
             SheetActionItem(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 label = "Add to queue",
+                tint = titleColor,
                 onClick = { onAddToQueue(); onDismiss() }
             )
             SheetActionItem(
                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                 label = "Add to playlist",
+                tint = titleColor,
                 onClick = { showPlaylistPicker = true }
             )
             if (track.source == TrackSource.MUSIC_CATALOG) {
                 SheetActionItem(
                     icon = Icons.Rounded.AutoAwesome,
                     label = "Play similar mix",
+                    tint = titleColor,
                     onClick = { onStartSimilarMix(); onDismiss() }
                 )
                 onTogglePinSmart?.let { togglePin ->
                     SheetActionItem(
                         icon = Icons.Rounded.PushPin,
                         label = if (isPinnedInSmartDownloads) "Unpin from Smart Downloads" else "Pin to Smart Downloads",
-                        tint = if (isPinnedInSmartDownloads) tokens.accent else tokens.fgPrimary,
+                        tint = if (isPinnedInSmartDownloads) effectiveAccent else titleColor,
+                        highlighted = isPinnedInSmartDownloads,
                         onClick = { togglePin(); onDismiss() }
                     )
                 }
@@ -1255,7 +1318,7 @@ fun TrackOptionsSheet(
                     SheetActionItem(
                         icon = Icons.Rounded.ThumbDown,
                         label = "Not interested (Smart Downloads)",
-                        tint = tokens.fgSecondary,
+                        tint = secondaryColor,
                         onClick = { excludeSmart(); onDismiss() }
                     )
                 }
@@ -1264,17 +1327,75 @@ fun TrackOptionsSheet(
                 SheetActionItem(
                     icon = Icons.Rounded.Translate,
                     label = "Wrong language? (${currentLanguage.displayName})",
-                    tint = tokens.fgPrimary,
+                    tint = titleColor,
                     onClick = { showLanguagePicker = true }
                 )
             }
+            Spacer(Modifier.height(4.dp))
+            HorizontalDivider(color = cardBorder)
+            Spacer(Modifier.height(4.dp))
             SheetActionItem(
                 icon = Icons.Rounded.Block,
                 label = "Block artist (${track.artist})",
                 tint = tokens.statusError,
                 onClick = { onBlockArtist(); onDismiss() }
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (forestPalette != null) 4.dp else 18.dp))
+        }
+    }
+
+    if (forestPalette != null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(0.90f)
+                    .heightIn(max = 620.dp),
+                shape = SquircleShape(28.dp),
+                color = forestPalette.bgTop,
+                border = BorderStroke(1.dp, forestPalette.glassBorder),
+                shadowElevation = 22.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(forestPalette.bgTop, forestPalette.bgMid, forestPalette.bgBottom)
+                            )
+                        )
+                ) {
+                    optionsBody()
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = tokens.accentBackground.bgBottom,
+            contentColor = tokens.fgPrimary,
+            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = null
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                tokens.accentBackground.bgTop,
+                                tokens.accentBackground.bgMid,
+                                tokens.accentBackground.bgBottom
+                            )
+                        )
+                    )
+            ) {
+                optionsBody()
+            }
         }
     }
 
@@ -1317,74 +1438,177 @@ fun AddToPlaylistDialog(
     onCreatePlaylistAndAdd: (String) -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     var newPlaylistName by remember { mutableStateOf("") }
 
-    Dialog(onDismissRequest = onDismiss) {
-        LiquidGlassFrostedSheet(
-            cornerRadius = 26.dp,
-            allCornersRounded = true,
-            showDragHandle = false
+    val effectiveAccent = forestPalette?.sageAccent ?: tokens.accent
+    val effectiveOnAccent = forestPalette?.onPlayButton ?: tokens.onAccent
+    val titleColor = forestPalette?.titleText ?: tokens.fgPrimary
+    val secondaryColor = forestPalette?.secondaryText ?: tokens.fgSecondary
+    val itemBg = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.06f) else tokens.bgOverlay
+    val itemBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
+    val bgBrush = if (forestPalette != null) {
+        Brush.verticalGradient(listOf(forestPalette.bgTop, forestPalette.bgMid, forestPalette.bgBottom))
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                tokens.accentBackground.bgTop,
+                tokens.accentBackground.bgMid,
+                tokens.accentBackground.bgBottom
+            )
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .fillMaxWidth(0.90f)
+                .heightIn(max = 560.dp),
+            shape = SquircleShape(28.dp),
+            color = forestPalette?.bgTop ?: tokens.accentBackground.bgBottom,
+            border = BorderStroke(1.dp, itemBorder),
+            shadowElevation = 20.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .background(bgBrush)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Add to playlist",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.fgPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            contentDescription = null,
+                            tint = effectiveAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = "Add to playlist",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.titleLarge.fontFamily,
+                                fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold
+                            ),
+                            color = titleColor
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = secondaryColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
                 if (playlists.isEmpty()) {
                     Text(
                         text = "No playlists yet. Create one below:",
                         style = MaterialTheme.typography.bodySmall,
-                        color = tokens.fgSecondary
+                        color = secondaryColor
                     )
                 } else {
-                    playlists.forEach { pl ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onAddToPlaylist(pl) },
-                            shape = SquircleShape(12.dp),
-                            color = Color.White.copy(alpha = 0.06f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
-                        ) {
-                            Text(
-                                text = pl.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = tokens.fgPrimary,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        playlists.forEach { pl ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(SquircleShape(14.dp))
+                                    .clickable { onAddToPlaylist(pl) },
+                                shape = SquircleShape(14.dp),
+                                color = itemBg,
+                                border = BorderStroke(1.dp, itemBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                        contentDescription = null,
+                                        tint = effectiveAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = pl.name,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = titleColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+
                 OutlinedTextField(
                     value = newPlaylistName,
                     onValueChange = { newPlaylistName = it },
-                    label = { Text("New playlist name") },
+                    placeholder = { Text("New playlist name", color = secondaryColor) },
                     singleLine = true,
+                    shape = SquircleShape(16.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = itemBg,
+                        unfocusedContainerColor = itemBg,
+                        focusedBorderColor = effectiveAccent,
+                        unfocusedBorderColor = itemBorder,
+                        focusedTextColor = titleColor,
+                        unfocusedTextColor = titleColor,
+                        cursorColor = effectiveAccent
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = tokens.fgSecondary)
+                        Text("Cancel", color = secondaryColor)
                     }
-                    TextButton(
+                    androidx.compose.material3.Button(
                         onClick = {
                             if (newPlaylistName.isNotBlank()) {
                                 onCreatePlaylistAndAdd(newPlaylistName.trim())
                             }
-                        }
+                        },
+                        enabled = newPlaylistName.isNotBlank(),
+                        shape = CircleShape,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = effectiveAccent,
+                            contentColor = effectiveOnAccent
+                        )
                     ) {
-                        Text("Create & Add", color = tokens.accent, fontWeight = FontWeight.Bold)
+                        Text("Create & Add", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1474,18 +1698,43 @@ private fun SheetActionItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color = LocalShadeTokens.current.fgPrimary,
+    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
+    val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
+    val badgeBg = when {
+        highlighted -> forestPalette?.sageAccentSoft ?: tokens.accent.copy(alpha = 0.14f)
+        forestPalette != null -> forestPalette.glassSurfaceElevated
+        tokens.isDark -> Color.White.copy(alpha = 0.06f)
+        else -> tokens.bgOverlay
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(SquircleShape(12.dp))
+            .clip(SquircleShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 14.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(16.dp))
-        Text(text = label, style = MaterialTheme.typography.bodyLarge, color = tint)
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(SquircleShape(11.dp))
+                .background(badgeBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

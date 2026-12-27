@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +68,7 @@ import com.example.data.repository.ListeningStatsSummary
 import com.example.data.repository.ListeningStatsWindow
 import com.example.data.repository.TrackStat
 import com.example.model.Track
+import com.example.ui.components.LocalLargeScreenForestPalette
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.theme.LocalShadeTokens
 import java.util.Locale
@@ -87,16 +89,23 @@ fun StatsScreen(
 ) {
     BackHandler(onBack = onBack)
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
 
     var selectedRange by rememberSaveable { mutableStateOf(StatsTimeRange.TODAY) }
     var selectedHour by rememberSaveable(selectedRange) { mutableStateOf<Int?>(null) }
     var isSamplePreview by rememberSaveable { mutableStateOf(false) }
 
-    val cardFill = if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgRaised.copy(alpha = 0.90f)
-    val innerFill = if (tokens.isDark) Color.Black.copy(alpha = 0.24f) else tokens.bgOverlay.copy(alpha = 0.85f)
-    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.hairlineDefault
-    val dividerColor = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.hairlineDefault
-    val onAccentText = if (tokens.accent.luminance() > 0.36f) Color(0xFF0A1E15) else Color.White
+    val cardFill = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgRaised.copy(alpha = 0.90f)
+    val innerFill = forestPalette?.glassSurface
+        ?: if (tokens.isDark) Color.Black.copy(alpha = 0.24f) else tokens.bgOverlay.copy(alpha = 0.85f)
+    val cardBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.hairlineDefault
+    val dividerColor = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.hairlineDefault
+    val accentColor = forestPalette?.sageAccent ?: tokens.accent
+    val onAccentText = forestPalette?.titleText
+        ?: if (tokens.accent.luminance() > 0.36f) Color(0xFF0A1E15) else Color.White
 
     val activeWindow: ListeningStatsWindow = remember(stats, selectedRange, isSamplePreview) {
         if (isSamplePreview) {
@@ -162,13 +171,17 @@ fun StatsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Listening Stats",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.fgPrimary
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.headlineSmall.fontFamily,
+                            fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold,
+                            fontSize = if (forestPalette != null) 24.sp else MaterialTheme.typography.headlineSmall.fontSize
+                        ),
+                        color = forestPalette?.titleText ?: tokens.fgPrimary
                     )
                     Text(
                         text = "Stored 100% locally on your device",
                         style = MaterialTheme.typography.bodySmall,
-                        color = tokens.fgTertiary
+                        color = forestPalette?.secondaryText ?: tokens.fgTertiary
                     )
                 }
             }
@@ -177,7 +190,12 @@ fun StatsScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 128.dp),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 14.dp,
+                    bottom = if (forestPalette != null) 28.dp else 128.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // 1. Time Range Segmented Selector (Today / 7D / 30D / All Time)
@@ -186,6 +204,7 @@ fun StatsScreen(
                         shape = SquircleShape(16.dp),
                         color = innerFill,
                         border = BorderStroke(1.dp, cardBorder),
+                        shadowElevation = if (tokens.isDark) 0.dp else 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -203,8 +222,19 @@ fun StatsScreen(
                                         .weight(1f)
                                         .clip(segShape)
                                         .background(
-                                            if (selected) tokens.accent else Color.Transparent,
+                                            if (selected) {
+                                                forestPalette?.sageAccentSoft ?: accentColor
+                                            } else {
+                                                Color.Transparent
+                                            },
                                             segShape
+                                        )
+                                        .then(
+                                            if (selected && forestPalette != null) {
+                                                Modifier.border(1.dp, forestPalette.glassBorderActive, segShape)
+                                            } else {
+                                                Modifier
+                                            }
                                         )
                                         .clickable {
                                             selectedRange = range
@@ -219,7 +249,7 @@ fun StatsScreen(
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         ),
-                                        color = if (selected) onAccentText else tokens.fgSecondary
+                                        color = if (selected) onAccentText else (forestPalette?.secondaryText ?: tokens.fgSecondary)
                                     )
                                 }
                             }

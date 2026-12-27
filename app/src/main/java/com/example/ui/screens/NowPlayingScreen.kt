@@ -130,6 +130,7 @@ import com.example.ui.components.RotatingScallopedPlayButton
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.components.SmartSleepSheet
 import com.example.ui.components.formatTimeMs
+import com.example.ui.theme.AccentGradientBackdrop
 import com.example.ui.theme.LocalShadeTokens
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -368,66 +369,16 @@ private fun CompactNowPlayingLayout(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Base dark gradient backdrop for Lyrics & Queue tabs (always mounted, zero teardown)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0xFF140E0C),
-                        0.55f to moodColor.copy(alpha = 0.72f),
-                        1f to Color(0xFF190A08)
-                    )
-                )
-        )
+    val tokens = LocalShadeTokens.current
+    val glassFill = if (tokens.isDark) Color.White.copy(alpha = 0.08f) else tokens.bgOverlay.copy(alpha = 0.86f)
+    val glassCardFill = if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgRaised.copy(alpha = 0.90f)
+    val glassBorder = if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
+    val fgPrimary = tokens.fgPrimary
+    val fgSecondary = tokens.fgSecondary
 
-        // Full-bleed edge-to-edge album art backdrop on Song tab — fades smoothly in the draw phase
-        // via graphicsLayer during pager swipe with zero recomposition or bitmap reload!
-        if (track.artworkUrl.isNotBlank()) {
-            val imageRequest = remember(track.artworkUrl) {
-                ImageRequest.Builder(context)
-                    .data(track.artworkUrl)
-                    .size(1080, 1080)
-                    .precision(Precision.INEXACT)
-                    .allowHardware(true)
-                    .crossfade(false)
-                    .build()
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val pageProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                            .coerceIn(0f, 1f)
-                        alpha = 1f - pageProgress
-                    }
-            ) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.68f)
-                        .align(Alignment.TopCenter)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.48f),
-                                0.18f to Color.Transparent,
-                                0.46f to Color.Transparent,
-                                0.64f to moodColor.copy(alpha = 0.94f),
-                                0.84f to moodColor.copy(alpha = 0.98f),
-                                1.0f to Color(0xFF140B0A)
-                            )
-                        )
-                )
-            }
-        }
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Unified app accent-synced gradient backdrop matching Home, Search, Library, and popups
+        AccentGradientBackdrop(palette = tokens.accentBackground)
 
         Column(
             modifier = Modifier
@@ -435,7 +386,7 @@ private fun CompactNowPlayingLayout(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top Glassy Segmented Pill Switcher + Dismiss Chevron
+            // Top Glass Segmented Pill Switcher + Dismiss Chevron + Listen Together
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -443,28 +394,31 @@ private fun CompactNowPlayingLayout(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
+                Surface(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.34f))
                         .clickable(onClick = onDismiss)
                         .testTag("now_playing_dismiss"),
-                    contentAlignment = Alignment.Center
+                    shape = CircleShape,
+                    color = glassFill,
+                    border = BorderStroke(1.dp, glassBorder)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.cd_close),
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_close),
+                            tint = fgPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
-                // Centered glassy pill switcher: Song | Lyrics | Queue
+                // Centered glass pill switcher: Song | Lyrics | Queue
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.38f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                    color = glassFill,
+                    border = BorderStroke(1.dp, glassBorder)
                 ) {
                     Row(
                         modifier = Modifier.padding(4.dp),
@@ -481,7 +435,7 @@ private fun CompactNowPlayingLayout(
                                     }
                                     .testTag("now_playing_tab_${tab.name.lowercase()}"),
                                 shape = CircleShape,
-                                color = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent
+                                color = if (selected) tokens.accent else Color.Transparent
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -491,15 +445,15 @@ private fun CompactNowPlayingLayout(
                                     Icon(
                                         imageVector = tab.icon,
                                         contentDescription = null,
-                                        tint = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+                                        tint = if (selected) tokens.onAccent else fgSecondary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = tab.label,
                                         style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         ),
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.70f)
+                                        color = if (selected) tokens.onAccent else fgSecondary
                                     )
                                 }
                             }
@@ -514,22 +468,18 @@ private fun CompactNowPlayingLayout(
                             .clip(CircleShape)
                             .clickable(onClick = onOpenListenTogether),
                         shape = CircleShape,
-                        color = if (listenTogetherState.isPaired) {
-                            Color.White.copy(alpha = 0.24f)
-                        } else {
-                            Color.Black.copy(alpha = 0.28f)
-                        },
+                        color = if (listenTogetherState.isPaired) tokens.accent.copy(alpha = 0.22f) else glassFill,
                         border = BorderStroke(
                             1.dp,
-                            if (listenTogetherState.isPaired) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)
+                            if (listenTogetherState.isPaired) tokens.accent.copy(alpha = 0.55f) else glassBorder
                         )
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_listen_together),
                                 contentDescription = "Listen Together",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (listenTogetherState.isPaired) tokens.accent else fgPrimary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -542,7 +492,7 @@ private fun CompactNowPlayingLayout(
                                 .background(
                                     if (listenTogetherState.partnerOnline) Color(0xFF38D46A) else Color(0xFFFFB74D)
                                 )
-                                .border(1.5.dp, Color(0xFF120B0A), CircleShape)
+                                .border(1.5.dp, tokens.accentBackground.bgTop, CircleShape)
                         )
                     }
                 }
@@ -552,7 +502,7 @@ private fun CompactNowPlayingLayout(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Surface(
@@ -560,8 +510,8 @@ private fun CompactNowPlayingLayout(
                             .clip(CircleShape)
                             .clickable(onClick = onOpenListenTogether),
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.34f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
+                        color = glassFill,
+                        border = BorderStroke(1.dp, glassBorder)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -589,14 +539,14 @@ private fun CompactNowPlayingLayout(
                                     else -> "Listening Together · Waiting"
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White
+                                color = fgPrimary
                             )
                         }
                     }
                 }
             }
 
-            // Main Pager Stage: Song (full-bleed) | Lyrics (immersive) | Queue
+            // Main Pager Stage: Song | Lyrics | Queue
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -606,279 +556,330 @@ private fun CompactNowPlayingLayout(
             ) { page ->
                 when (NowPlayingTab.entries[page]) {
                     NowPlayingTab.COVER -> {
-                        // Song tab: artwork fills top space, controls anchored cleanly at bottom
-                        Column(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 24.dp),
-                            verticalArrangement = Arrangement.Bottom
+                                .padding(horizontal = 22.dp)
                         ) {
-                            // Title + Artist on left, White Expressive Action Buttons on right
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                            val artSize = minOf(maxWidth - 16.dp, maxHeight * 0.44f).coerceIn(176.dp, 340.dp)
+                            val compactHeight = maxHeight < 580.dp
+
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = track.artist,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                // Framed rounded album artwork centered with generous breathing room
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(artSize),
+                                        shape = SquircleShape(28.dp),
+                                        color = glassCardFill,
+                                        border = BorderStroke(1.dp, glassBorder),
+                                        shadowElevation = 18.dp
+                                    ) {
+                                        ShadeArtwork(
+                                            url = track.artworkUrl,
+                                            title = track.title,
+                                            size = artSize,
+                                            cornerRadius = 28.dp,
+                                            source = track.source
+                                        )
+                                    }
                                 }
 
-                                Spacer(Modifier.width(10.dp))
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = if (compactHeight) 8.dp else 14.dp)
                                 ) {
-                                    if (track.source == TrackSource.MUSIC_CATALOG) {
-                                        ExpressiveWhiteActionPill(
-                                            onClick = { onToggleDownload(track) },
-                                            shape = SquircleShape(
-                                                topStart = 20.dp, bottomStart = 20.dp,
-                                                topEnd = 8.dp, bottomEnd = 8.dp
-                                            ),
-                                            modifier = Modifier.testTag("now_playing_download")
+                                    // Title + Artist on left, Glass Action Pills on right
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = fgPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = track.artist,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = fgSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        Spacer(Modifier.width(10.dp))
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            if (downloadProgress != null) {
-                                                CircularProgressIndicator(
-                                                    progress = { downloadProgress.coerceIn(0.05f, 1f) },
-                                                    color = Color(0xFF1A1A1A),
-                                                    trackColor = Color.Black.copy(alpha = 0.15f),
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            } else {
+                                            if (track.source == TrackSource.MUSIC_CATALOG) {
+                                                ExpressiveWhiteActionPill(
+                                                    onClick = { onToggleDownload(track) },
+                                                    shape = SquircleShape(
+                                                        topStart = 20.dp, bottomStart = 20.dp,
+                                                        topEnd = 10.dp, bottomEnd = 10.dp
+                                                    ),
+                                                    highlighted = isDownloaded,
+                                                    modifier = Modifier.testTag("now_playing_download")
+                                                ) {
+                                                    if (downloadProgress != null) {
+                                                        CircularProgressIndicator(
+                                                            progress = { downloadProgress.coerceIn(0.05f, 1f) },
+                                                            color = tokens.accent,
+                                                            trackColor = glassBorder,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                                            contentDescription = "Download",
+                                                            tint = if (isDownloaded) tokens.accent else fgPrimary,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            ExpressiveWhiteActionPill(
+                                                onClick = { onTrackMore(track) },
+                                                shape = SquircleShape(10.dp),
+                                                modifier = Modifier.testTag("now_playing_more")
+                                            ) {
                                                 Icon(
-                                                    imageVector = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                                                    contentDescription = "Download",
-                                                    tint = if (isDownloaded) Color(0xFF0A7D4F) else Color(0xFF1A1A1A),
-                                                    modifier = Modifier.size(20.dp)
+                                                    imageVector = Icons.Rounded.MoreHoriz,
+                                                    contentDescription = stringResource(R.string.cd_more_options),
+                                                    tint = fgPrimary,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+
+                                            ExpressiveWhiteActionPill(
+                                                onClick = { onToggleLike(track) },
+                                                shape = SquircleShape(
+                                                    topStart = 10.dp, bottomStart = 10.dp,
+                                                    topEnd = 20.dp, bottomEnd = 20.dp
+                                                ),
+                                                highlighted = isLiked,
+                                                modifier = Modifier.testTag("now_playing_like")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                                    contentDescription = stringResource(R.string.cd_like),
+                                                    tint = if (isLiked) tokens.accent else fgPrimary,
+                                                    modifier = Modifier.size(19.dp)
                                                 )
                                             }
                                         }
                                     }
 
-                                    ExpressiveWhiteActionPill(
-                                        onClick = { onTrackMore(track) },
-                                        shape = SquircleShape(8.dp),
-                                        modifier = Modifier.testTag("now_playing_more")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreHoriz,
-                                            contentDescription = stringResource(R.string.cd_more_options),
-                                            tint = Color(0xFF1A1A1A),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                    Spacer(Modifier.height(if (compactHeight) 14.dp else 20.dp))
 
-                                    ExpressiveWhiteActionPill(
-                                        onClick = { onToggleLike(track) },
-                                        shape = SquircleShape(
-                                            topStart = 8.dp, bottomStart = 8.dp,
-                                            topEnd = 20.dp, bottomEnd = 20.dp
-                                        ),
-                                        modifier = Modifier.testTag("now_playing_like")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                            contentDescription = stringResource(R.string.cd_like),
-                                            tint = if (isLiked) Color(0xFFE11D48) else Color(0xFF1A1A1A),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                    ExpressiveFlatSeekBar(
+                                        positionFlow = positionFlow,
+                                        durationMs = playback.durationMs,
+                                        qualityBadge = qualityBadge,
+                                        onSeekTo = onSeekTo
+                                    )
+
+                                    Spacer(Modifier.height(if (compactHeight) 14.dp else 18.dp))
+
+                                    ExpressiveHeroTransportRow(
+                                        playback = playback,
+                                        onToggleShuffle = onToggleShuffle,
+                                        onSkipPrevious = onSkipPrevious,
+                                        onTogglePlayPause = onTogglePlayPause,
+                                        onSkipNext = onSkipNext,
+                                        onCycleRepeat = onCycleRepeat
+                                    )
+
+                                    Spacer(Modifier.height(if (compactHeight) 14.dp else 18.dp))
+
+                                    NowPlayingUtilityStrip(
+                                        track = track,
+                                        playback = playback,
+                                        settings = settings,
+                                        onAddToPlaylist = onAddToPlaylist,
+                                        onDislikeTrack = onDislikeTrack,
+                                        onSetSleepTimer = onSetSleepTimer,
+                                        onOpenEqualizer = onOpenEqualizer
+                                    )
                                 }
                             }
-
-                            Spacer(Modifier.height(22.dp))
-
-                            ExpressiveFlatSeekBar(
-                                positionFlow = positionFlow,
-                                durationMs = playback.durationMs,
-                                qualityBadge = qualityBadge,
-                                onSeekTo = onSeekTo
-                            )
-
-                            Spacer(Modifier.height(20.dp))
-
-                            ExpressiveHeroTransportRow(
-                                playback = playback,
-                                onToggleShuffle = onToggleShuffle,
-                                onSkipPrevious = onSkipPrevious,
-                                onTogglePlayPause = onTogglePlayPause,
-                                onSkipNext = onSkipNext,
-                                onCycleRepeat = onCycleRepeat
-                            )
-
-                            Spacer(Modifier.height(18.dp))
-
-                            NowPlayingUtilityStrip(
-                                track = track,
-                                playback = playback,
-                                settings = settings,
-                                onAddToPlaylist = onAddToPlaylist,
-                                onDislikeTrack = onDislikeTrack,
-                                onSetSleepTimer = onSetSleepTimer,
-                                onOpenEqualizer = onOpenEqualizer,
-                                modifier = Modifier.padding(bottom = 12.dp)
-                            )
                         }
                     }
 
                     NowPlayingTab.LYRICS -> {
-                        // Immersive full-screen Lyrics view matching reference screenshot
+                        // Glass-framed Synced Lyrics view matching overall app UI
                         Column(
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            ImmersiveSyncedLyricsPane(
-                                lyricsState = lyricsState,
-                                positionFlow = positionFlow,
-                                durationMs = playback.durationMs,
-                                offsetMs = settings.lyricsOffsetMs,
-                                onSeekTo = onSeekTo,
-                                onNudgeOffset = onNudgeLyricsOffset,
-                                onResetOffset = onResetLyricsOffset,
+                            Surface(
+                                shape = SquircleShape(24.dp),
+                                color = glassCardFill,
+                                border = BorderStroke(1.dp, glassBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
-                            )
-
-                            // Compact bottom track bar + seekbar + bold white transport (exact reference)
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ShadeArtwork(
-                                        url = track.artworkUrl,
-                                        title = track.title,
-                                        size = 48.dp,
-                                        cornerRadius = 10.dp,
-                                        source = track.source
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = track.title,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = track.artist,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.72f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.16f))
-                                            .clickable { onAddToPlaylist(track) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                            contentDescription = "Add to playlist",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.16f))
-                                            .clickable { onTrackMore(track) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreHoriz,
-                                            contentDescription = stringResource(R.string.cd_more_options),
-                                            tint = Color.White,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.height(14.dp))
-
-                                ExpressiveFlatSeekBar(
+                                ImmersiveSyncedLyricsPane(
+                                    lyricsState = lyricsState,
                                     positionFlow = positionFlow,
                                     durationMs = playback.durationMs,
-                                    qualityBadge = qualityBadge,
-                                    onSeekTo = onSeekTo
+                                    offsetMs = settings.lyricsOffsetMs,
+                                    onSeekTo = onSeekTo,
+                                    onNudgeOffset = onNudgeLyricsOffset,
+                                    onResetOffset = onResetLyricsOffset,
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                            }
 
-                                Spacer(Modifier.height(14.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalAlignment = Alignment.CenterVertically
+                            // Compact glass bottom track bar + seekbar + accent transport
+                            Surface(
+                                shape = SquircleShape(24.dp),
+                                color = glassCardFill,
+                                border = BorderStroke(1.dp, glassBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
                                 ) {
-                                    IconButton(
-                                        onClick = onSkipPrevious,
-                                        modifier = Modifier.size(48.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SkipPrevious,
-                                            contentDescription = stringResource(R.string.cd_previous),
-                                            tint = Color.White,
-                                            modifier = Modifier.size(36.dp)
+                                        ShadeArtwork(
+                                            url = track.artworkUrl,
+                                            title = track.title,
+                                            size = 44.dp,
+                                            cornerRadius = 11.dp,
+                                            source = track.source
                                         )
-                                    }
-                                    IconButton(
-                                        onClick = onTogglePlayPause,
-                                        modifier = Modifier.size(56.dp)
-                                    ) {
-                                        if (playback.isBuffering || playback.isResolving) {
-                                            CircularProgressIndicator(
-                                                color = Color.White,
-                                                strokeWidth = 3.dp,
-                                                modifier = Modifier.size(28.dp)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = fgPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                        } else {
-                                            Icon(
-                                                imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = stringResource(
-                                                    if (playback.isPlaying) R.string.cd_pause else R.string.cd_play
-                                                ),
-                                                tint = Color.White,
-                                                modifier = Modifier.size(42.dp)
+                                            Text(
+                                                text = track.artist,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = fgSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        Surface(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onAddToPlaylist(track) },
+                                            shape = CircleShape,
+                                            color = glassFill,
+                                            border = BorderStroke(1.dp, glassBorder)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                                    contentDescription = "Add to playlist",
+                                                    tint = fgPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Surface(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onTrackMore(track) },
+                                            shape = CircleShape,
+                                            color = glassFill,
+                                            border = BorderStroke(1.dp, glassBorder)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MoreHoriz,
+                                                    contentDescription = stringResource(R.string.cd_more_options),
+                                                    tint = fgPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = onSkipNext,
-                                        modifier = Modifier.size(48.dp)
+
+                                    Spacer(Modifier.height(10.dp))
+
+                                    ExpressiveFlatSeekBar(
+                                        positionFlow = positionFlow,
+                                        durationMs = playback.durationMs,
+                                        qualityBadge = qualityBadge,
+                                        onSeekTo = onSeekTo
+                                    )
+
+                                    Spacer(Modifier.height(10.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SkipNext,
-                                            contentDescription = stringResource(R.string.cd_next),
-                                            tint = Color.White,
-                                            modifier = Modifier.size(36.dp)
+                                        IconButton(
+                                            onClick = onSkipPrevious,
+                                            modifier = Modifier.size(44.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SkipPrevious,
+                                                contentDescription = stringResource(R.string.cd_previous),
+                                                tint = fgPrimary,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                        RotatingScallopedPlayButton(
+                                            isPlaying = playback.isPlaying,
+                                            isLoading = playback.isBuffering || playback.isResolving,
+                                            containerColor = tokens.accent,
+                                            contentColor = tokens.onAccent,
+                                            buttonSize = 56.dp,
+                                            iconSize = 28.dp,
+                                            spinnerSize = 22.dp,
+                                            spinnerStrokeWidth = 2.6.dp,
+                                            onClick = onTogglePlayPause
                                         )
+                                        IconButton(
+                                            onClick = onSkipNext,
+                                            modifier = Modifier.size(44.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SkipNext,
+                                                contentDescription = stringResource(R.string.cd_next),
+                                                tint = fgPrimary,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -886,25 +887,36 @@ private fun CompactNowPlayingLayout(
                     }
 
                     NowPlayingTab.QUEUE -> {
-                        QueueManagementPane(
-                            queueState = queueState,
-                            isPlaying = playback.isPlaying,
-                            playlists = playlists,
-                            onJumpTo = onJumpQueueIndex,
-                            onReorder = onReorderQueue,
-                            onRemoveAt = onRemoveQueueIndex,
-                            onRemoveByIds = onRemoveQueueIds,
-                            onMoveIdsToTop = onMoveQueueIdsToTop,
-                            onPlayNext = onPlayNextTrack,
-                            onToggleShuffle = onToggleShuffle,
-                            onCycleRepeat = onCycleRepeat,
-                            onClearQueue = onClearQueue,
-                            onClearUpcoming = onClearUpcoming,
-                            onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
-                            onSaveSelectedToPlaylist = onSaveSelectedToPlaylist,
-                            onBrowseMusic = onBrowseMusic,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                        Surface(
+                            shape = SquircleShape(24.dp),
+                            color = glassCardFill,
+                            border = BorderStroke(1.dp, glassBorder),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            QueueManagementPane(
+                                queueState = queueState,
+                                isPlaying = playback.isPlaying,
+                                playlists = playlists,
+                                onJumpTo = onJumpQueueIndex,
+                                onReorder = onReorderQueue,
+                                onRemoveAt = onRemoveQueueIndex,
+                                onRemoveByIds = onRemoveQueueIds,
+                                onMoveIdsToTop = onMoveQueueIdsToTop,
+                                onPlayNext = onPlayNextTrack,
+                                onToggleShuffle = onToggleShuffle,
+                                onCycleRepeat = onCycleRepeat,
+                                onClearQueue = onClearQueue,
+                                onClearUpcoming = onClearUpcoming,
+                                onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+                                onSaveSelectedToPlaylist = onSaveSelectedToPlaylist,
+                                onBrowseMusic = onBrowseMusic,
+                                useLightSurfaceColors = !tokens.isDark,
+                                transparentContainer = true,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1162,15 +1174,28 @@ private fun ExpressiveWhiteActionPill(
     onClick: () -> Unit,
     shape: SquircleShape,
     modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val tokens = LocalShadeTokens.current
+    val fill = when {
+        highlighted -> tokens.accent.copy(alpha = 0.20f)
+        tokens.isDark -> Color.White.copy(alpha = 0.09f)
+        else -> tokens.bgOverlay
+    }
+    val borderColor = when {
+        highlighted -> tokens.accent.copy(alpha = 0.45f)
+        tokens.isDark -> Color.White.copy(alpha = 0.14f)
+        else -> tokens.hairlineDefault
+    }
     Surface(
         modifier = modifier
             .size(width = 42.dp, height = 40.dp)
             .clip(shape)
             .clickable(onClick = onClick),
         shape = shape,
-        color = Color.White.copy(alpha = 0.94f)
+        color = fill,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Box(contentAlignment = Alignment.Center) {
             content()
@@ -1185,12 +1210,14 @@ private fun ExpressiveFlatSeekBar(
     qualityBadge: String,
     onSeekTo: (Long) -> Unit
 ) {
+    val tokens = LocalShadeTokens.current
     val positionMs by positionFlow.collectAsStateWithLifecycle()
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
 
     val dur = durationMs.coerceAtLeast(1L)
     val displayProgress = if (isScrubbing) scrubValue else (positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+    val trackBg = if (tokens.isDark) Color.White.copy(alpha = 0.18f) else tokens.hairlineStrong
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -1228,21 +1255,33 @@ private fun ExpressiveFlatSeekBar(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
+                    .height(6.dp)
             ) {
                 val r = size.height / 2f
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.28f),
+                    color = trackBg,
                     topLeft = Offset.Zero,
                     size = size,
                     cornerRadius = CornerRadius(r, r)
                 )
                 val activeWidth = (size.width * displayProgress).coerceIn(size.height, size.width)
                 drawRoundRect(
-                    color = Color.White,
+                    color = tokens.accent,
                     topLeft = Offset.Zero,
                     size = Size(activeWidth, size.height),
                     cornerRadius = CornerRadius(r, r)
+                )
+                val thumbR = 6.dp.toPx()
+                val cx = activeWidth.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
+                drawCircle(
+                    color = tokens.accent.copy(alpha = 0.30f),
+                    radius = thumbR * 1.75f,
+                    center = Offset(cx, size.height / 2f)
+                )
+                drawCircle(
+                    color = if (tokens.isDark) Color.White else tokens.accent,
+                    radius = thumbR,
+                    center = Offset(cx, size.height / 2f)
                 )
             }
         }
@@ -1257,13 +1296,13 @@ private fun ExpressiveFlatSeekBar(
             Text(
                 text = formatTimeMs(if (isScrubbing) (scrubValue * dur).toLong() else positionMs),
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.85f)
+                color = tokens.fgSecondary
             )
 
             Text(
                 text = formatTimeMs(durationMs),
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.85f)
+                color = tokens.fgSecondary
             )
         }
     }
@@ -1279,6 +1318,8 @@ private fun ExpressiveHeroTransportRow(
     onCycleRepeat: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val btnFill = if (tokens.isDark) Color.White.copy(alpha = 0.09f) else tokens.bgOverlay
+    val btnBorder = if (tokens.isDark) Color.White.copy(alpha = 0.14f) else tokens.hairlineDefault
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1287,79 +1328,81 @@ private fun ExpressiveHeroTransportRow(
     ) {
         IconButton(
             onClick = onToggleShuffle,
-            modifier = Modifier.size(38.dp).testTag("np_shuffle_button")
+            modifier = Modifier.size(40.dp).testTag("np_shuffle_button")
         ) {
             Icon(
                 imageVector = Icons.Rounded.Shuffle,
                 contentDescription = stringResource(R.string.cd_shuffle),
-                tint = if (playback.shuffleEnabled) tokens.accent else Color.White.copy(alpha = 0.55f),
+                tint = if (playback.shuffleEnabled) tokens.accent else tokens.fgSecondary,
                 modifier = Modifier.size(21.dp)
             )
         }
 
-        // Large frosted rounded-square Previous button (exact reference)
+        // Glass squircle Previous button
         Surface(
             modifier = Modifier
-                .size(width = 72.dp, height = 68.dp)
-                .clip(SquircleShape(22.dp))
+                .size(width = 64.dp, height = 60.dp)
+                .clip(SquircleShape(20.dp))
                 .clickable(onClick = onSkipPrevious)
                 .testTag("np_prev_button"),
-            shape = SquircleShape(22.dp),
-            color = Color.White.copy(alpha = 0.16f)
+            shape = SquircleShape(20.dp),
+            color = btnFill,
+            border = BorderStroke(1.dp, btnBorder)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = stringResource(R.string.cd_previous),
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
+                    tint = tokens.fgPrimary,
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }
 
-        // Bold white Material 3 Expressive scalloped Play/Pause button (outer shape slowly rotates while playing)
+        // Accent-synced scalloped Play/Pause button (outer shape slowly rotates while playing)
         RotatingScallopedPlayButton(
             isPlaying = playback.isPlaying,
             isLoading = playback.isBuffering || playback.isResolving,
-            containerColor = Color.White,
-            contentColor = Color(0xFF1A1A1A),
-            buttonSize = 78.dp,
+            containerColor = tokens.accent,
+            contentColor = tokens.onAccent,
+            buttonSize = 76.dp,
             iconSize = 36.dp,
-            spinnerSize = 28.dp,
-            spinnerStrokeWidth = 3.dp,
+            spinnerSize = 26.dp,
+            spinnerStrokeWidth = 2.8.dp,
             onClick = onTogglePlayPause,
             modifier = Modifier.testTag("np_play_pause_button")
         )
 
-        // Large frosted rounded-square Next button (exact reference)
+        // Glass squircle Next button
         Surface(
             modifier = Modifier
-                .size(width = 72.dp, height = 68.dp)
-                .clip(SquircleShape(22.dp))
+                .size(width = 64.dp, height = 60.dp)
+                .clip(SquircleShape(20.dp))
                 .clickable(onClick = onSkipNext)
                 .testTag("np_next_button"),
-            shape = SquircleShape(22.dp),
-            color = Color.White.copy(alpha = 0.16f)
+            shape = SquircleShape(20.dp),
+            color = btnFill,
+            border = BorderStroke(1.dp, btnBorder)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = stringResource(R.string.cd_next),
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
+                    tint = tokens.fgPrimary,
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }
 
         IconButton(
             onClick = onCycleRepeat,
-            modifier = Modifier.size(38.dp).testTag("np_repeat_button")
+            modifier = Modifier.size(40.dp).testTag("np_repeat_button")
         ) {
             val icon = if (playback.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
             Icon(
                 imageVector = icon,
                 contentDescription = stringResource(R.string.cd_repeat),
-                tint = if (playback.repeatMode != RepeatMode.OFF) tokens.accent else Color.White.copy(alpha = 0.55f),
+                tint = if (playback.repeatMode != RepeatMode.OFF) tokens.accent else tokens.fgSecondary,
                 modifier = Modifier.size(21.dp)
             )
         }
@@ -1408,7 +1451,7 @@ private fun NowPlayingUtilityStrip(
                     playback.smartSleepFinishingLastSong -> "Finishing..."
                     playback.smartSleepActive && playback.sleepTimerRemainingSec > 0 ->
                         SmartSleepRules.formatRemaining(playback.sleepTimerRemainingSec)
-                    else -> "Smart Sleep"
+                    else -> "Sleep"
                 }
                 UtilityGlassPill(
                     icon = Icons.Rounded.Bedtime,
@@ -1445,29 +1488,40 @@ private fun UtilityGlassPill(
     onClick: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val fill = when {
+        active -> tokens.accent.copy(alpha = 0.22f)
+        tokens.isDark -> Color.White.copy(alpha = 0.08f)
+        else -> tokens.bgOverlay
+    }
+    val border = when {
+        active -> tokens.accent.copy(alpha = 0.45f)
+        tokens.isDark -> Color.White.copy(alpha = 0.13f)
+        else -> tokens.hairlineDefault
+    }
     Surface(
         modifier = Modifier
             .height(34.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,
-        color = if (active) tokens.accent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.12f)
+        color = fill,
+        border = BorderStroke(1.dp, border)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) tokens.accent else Color.White.copy(alpha = 0.90f),
+                tint = if (active) tokens.accent else tokens.fgPrimary.copy(alpha = 0.90f),
                 modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
-                color = if (active) tokens.accent else Color.White.copy(alpha = 0.88f),
+                color = if (active) tokens.accent else tokens.fgPrimary.copy(alpha = 0.88f),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -1487,36 +1541,39 @@ private fun ImmersiveSyncedLyricsPane(
     onResetOffset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tokens = LocalShadeTokens.current
     val listState = rememberLazyListState()
+    val chipFill = if (tokens.isDark) Color.White.copy(alpha = 0.10f) else tokens.bgElevated
+    val chipActiveFill = if (tokens.isDark) Color.White.copy(alpha = 0.22f) else tokens.accent.copy(alpha = 0.16f)
 
     Box(modifier = modifier) {
         when {
             lyricsState.isLoading -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(color = Color.White)
-                        Text("Fetching synced lyrics...", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
+                        CircularProgressIndicator(color = tokens.accent)
+                        Text("Fetching synced lyrics...", style = MaterialTheme.typography.bodySmall, color = tokens.fgSecondary)
                     }
                 }
             }
             lyricsState.lyrics?.instrumental == true -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
-                        Text("Instrumental Track", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                        Text("Sit back and enjoy the sound.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f))
+                        Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(36.dp))
+                        Text("Instrumental Track", style = MaterialTheme.typography.titleMedium, color = tokens.fgPrimary)
+                        Text("Sit back and enjoy the sound.", style = MaterialTheme.typography.bodySmall, color = tokens.fgSecondary)
                     }
                 }
             }
             lyricsState.lyrics == null || lyricsState.lyrics.lines.isEmpty() -> {
                 Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(36.dp))
-                        Text("No Synced Lyrics Found", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = tokens.fgTertiary, modifier = Modifier.size(36.dp))
+                        Text("No Synced Lyrics Found", style = MaterialTheme.typography.titleMedium, color = tokens.fgPrimary)
                         Text(
                             "Lyrics are sourced live from LRCLIB for music tracks.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.65f),
+                            color = tokens.fgSecondary,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -1575,11 +1632,7 @@ private fun ImmersiveSyncedLyricsPane(
                                     .clickable { highlightActiveLine = !highlightActiveLine }
                                     .testTag("lyrics_highlight_toggle"),
                                 shape = CircleShape,
-                                color = if (highlightActiveLine) {
-                                    Color.White.copy(alpha = 0.22f)
-                                } else {
-                                    Color.White.copy(alpha = 0.10f)
-                                }
+                                color = if (highlightActiveLine) chipActiveFill else chipFill
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1589,13 +1642,21 @@ private fun ImmersiveSyncedLyricsPane(
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = "Toggle active lyric highlight",
-                                        tint = if (highlightActiveLine) Color.White else Color.White.copy(alpha = 0.55f),
+                                        tint = if (highlightActiveLine) {
+                                            if (tokens.isDark) Color.White else tokens.accent
+                                        } else {
+                                            tokens.fgSecondary
+                                        },
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = if (highlightActiveLine) "Highlight On" else "Highlight Off",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (highlightActiveLine) Color.White else Color.White.copy(alpha = 0.65f)
+                                        color = if (highlightActiveLine) {
+                                            if (tokens.isDark) Color.White else tokens.accent
+                                        } else {
+                                            tokens.fgSecondary
+                                        }
                                     )
                                 }
                             }
@@ -1607,16 +1668,16 @@ private fun ImmersiveSyncedLyricsPane(
                                         .clickable { showRomanized = !showRomanized }
                                         .testTag("lyrics_romanize_toggle"),
                                     shape = CircleShape,
-                                    color = if (showRomanized) {
-                                        Color.White.copy(alpha = 0.22f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.10f)
-                                    }
+                                    color = if (showRomanized) chipActiveFill else chipFill
                                 ) {
                                     Text(
                                         text = if (showRomanized) "Aa On" else "Aa Off",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (showRomanized) Color.White else Color.White.copy(alpha = 0.65f),
+                                        color = if (showRomanized) {
+                                            if (tokens.isDark) Color.White else tokens.accent
+                                        } else {
+                                            tokens.fgSecondary
+                                        },
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
@@ -1631,17 +1692,17 @@ private fun ImmersiveSyncedLyricsPane(
                                 Text(
                                     text = "-0.25s",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.75f),
+                                    color = tokens.fgSecondary,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .background(chipFill)
                                         .clickable { onNudgeOffset(-250) }
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                                 Text(
                                     text = if (offsetMs == 0) "Sync" else "${offsetMs}ms",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
+                                    color = tokens.fgPrimary,
                                     modifier = Modifier
                                         .clickable { onResetOffset() }
                                         .padding(horizontal = 4.dp)
@@ -1649,10 +1710,10 @@ private fun ImmersiveSyncedLyricsPane(
                                 Text(
                                     text = "+0.25s",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.75f),
+                                    color = tokens.fgSecondary,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .background(chipFill)
                                         .clickable { onNudgeOffset(250) }
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
@@ -1701,6 +1762,8 @@ private fun SyncedLyricLineItem(
     clickable: Boolean,
     onClick: () -> Unit
 ) {
+    val tokens = LocalShadeTokens.current
+    val baseInk = tokens.fgPrimary
     val activeHighlighted = isActive && highlightEnabled
     val romanizedTokens: List<RomanizedToken>? = remember(text, showRomanized) {
         if (!showRomanized || !LyricsRomanizer.hasNonLatinScript(text)) {
@@ -1724,9 +1787,9 @@ private fun SyncedLyricLineItem(
         targetValue = when {
             activeHighlighted -> 1.0f
             !highlightEnabled && isActive -> 0.95f
-            !highlightEnabled -> 0.70f
-            isNext -> 0.45f
-            else -> 0.28f
+            !highlightEnabled -> 0.72f
+            isNext -> if (tokens.isDark) 0.45f else 0.56f
+            else -> if (tokens.isDark) 0.28f else 0.40f
         },
         animationSpec = tween(durationMillis = 260),
         label = "lyricAlpha"
@@ -1741,7 +1804,7 @@ private fun SyncedLyricLineItem(
         label = "lyricPadV"
     )
 
-    val activeGlow = if (activeHighlighted) {
+    val activeGlow = if (activeHighlighted && tokens.isDark) {
         Shadow(
             color = Color.White.copy(alpha = 0.32f),
             offset = Offset.Zero,
@@ -1766,7 +1829,7 @@ private fun SyncedLyricLineItem(
                     fontWeight = if (activeHighlighted) FontWeight.Bold else FontWeight.SemiBold,
                     shadow = activeGlow
                 ),
-                color = Color.White.copy(alpha = textAlpha),
+                color = baseInk.copy(alpha = textAlpha),
                 modifier = Modifier
                     .fillMaxWidth(0.89f)
                     .graphicsLayer {
@@ -1797,7 +1860,7 @@ private fun SyncedLyricLineItem(
                                 fontWeight = if (activeHighlighted) FontWeight.Bold else FontWeight.SemiBold,
                                 shadow = activeGlow
                             ),
-                            color = Color.White.copy(alpha = textAlpha)
+                            color = baseInk.copy(alpha = textAlpha)
                         )
                         if (token.romanized != null) {
                             Text(
@@ -1806,7 +1869,7 @@ private fun SyncedLyricLineItem(
                                     fontSize = 12.sp,
                                     lineHeight = 14.sp,
                                     fontWeight = if (activeHighlighted) FontWeight.SemiBold else FontWeight.Normal,
-                                    shadow = if (activeHighlighted) {
+                                    shadow = if (activeHighlighted && tokens.isDark) {
                                         Shadow(
                                             color = Color.White.copy(alpha = 0.22f),
                                             offset = Offset.Zero,
@@ -1816,7 +1879,7 @@ private fun SyncedLyricLineItem(
                                         null
                                     }
                                 ),
-                                color = Color.White.copy(alpha = (textAlpha * 0.78f).coerceIn(0f, 1f))
+                                color = baseInk.copy(alpha = (textAlpha * 0.78f).coerceIn(0f, 1f))
                             )
                         }
                     }

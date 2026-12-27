@@ -26,10 +26,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.SquircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -120,8 +128,11 @@ fun ListenIdentifySheet(
 ) {
     val context = LocalContext.current
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val effectiveAccent = forestPalette?.sageAccent ?: tokens.accent
+    val effectiveOnAccent = forestPalette?.onPlayButton ?: tokens.onAccent
 
     var stage by remember { mutableStateOf<ListenStage>(ListenStage.Listening(remainingSec = 12)) }
     var micAmplitude by remember { mutableFloatStateOf(0f) }
@@ -270,32 +281,44 @@ fun ListenIdentifySheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = {
-            activeJob?.cancel()
-            onDismiss()
-        },
-        sheetState = sheetState,
-        containerColor = tokens.bgRaised,
-        contentColor = tokens.fgPrimary,
-        shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = null
-    ) {
-        val accentWash = Brush.verticalGradient(
-            colors = listOf(
-                tokens.accent.copy(alpha = 0.20f),
-                tokens.bgRaised,
-                tokens.bgBase
+    val contentBody: @Composable () -> Unit = {
+        val accentWash = if (forestPalette != null) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    forestPalette.bgTop,
+                    forestPalette.bgMid,
+                    forestPalette.bgBottom
+                )
             )
-        )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    tokens.accentBackground.bgTop,
+                    tokens.accentBackground.bgMid,
+                    tokens.accentBackground.bgBottom
+                )
+            )
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(accentWash)
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .then(if (forestPalette == null) Modifier.navigationBarsPadding() else Modifier)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = if (forestPalette != null) 20.dp else 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (forestPalette == null) {
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 12.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                )
+            }
             // Header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -306,14 +329,18 @@ fun ListenIdentifySheet(
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        tint = tokens.accent,
+                        tint = effectiveAccent,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Listen & Identify",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.fgPrimary
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.titleMedium.fontFamily,
+                            fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold,
+                            fontSize = if (forestPalette != null) 22.sp else MaterialTheme.typography.titleMedium.fontSize
+                        ),
+                        color = forestPalette?.titleText ?: tokens.fgPrimary
                     )
                 }
                 IconButton(
@@ -326,7 +353,7 @@ fun ListenIdentifySheet(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close",
-                        tint = tokens.fgSecondary
+                        tint = forestPalette?.secondaryText ?: tokens.fgSecondary
                     )
                 }
             }
@@ -337,8 +364,8 @@ fun ListenIdentifySheet(
                 is ListenStage.Listening -> {
                     ListeningPulseView(
                         amplitude = micAmplitude,
-                        accent = tokens.accent,
-                        onAccent = tokens.onAccent
+                        accent = effectiveAccent,
+                        onAccent = effectiveOnAccent
                     )
                     Spacer(Modifier.height(20.dp))
                     Text(
@@ -638,8 +665,8 @@ fun ListenIdentifySheet(
                         onClick = { startRecognitionFlow() },
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = tokens.accent,
-                            contentColor = tokens.onAccent
+                            containerColor = effectiveAccent,
+                            contentColor = effectiveOnAccent
                         )
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -650,6 +677,42 @@ fun ListenIdentifySheet(
             }
 
             Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    if (forestPalette != null) {
+        Dialog(
+            onDismissRequest = {
+                activeJob?.cancel()
+                onDismiss()
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth(0.90f),
+                shape = SquircleShape(28.dp),
+                color = forestPalette.bgTop,
+                border = BorderStroke(1.dp, forestPalette.glassBorder),
+                shadowElevation = 20.dp
+            ) {
+                contentBody()
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = {
+                activeJob?.cancel()
+                onDismiss()
+            },
+            sheetState = sheetState,
+            containerColor = tokens.accentBackground.bgBottom,
+            contentColor = tokens.fgPrimary,
+            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = null
+        ) {
+            contentBody()
         }
     }
 }

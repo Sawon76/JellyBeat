@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,7 +34,9 @@ import com.example.ui.theme.SquircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Pause
@@ -106,10 +110,12 @@ fun HomeScreen(
     settings: UserSettings,
     recentTracks: List<Track>,
     savedPlaylistNames: Set<String> = emptySet(),
+    likedTrackIds: Set<String> = emptySet(),
     artistAvatars: Map<String, String> = emptyMap(),
     onPlayTrack: (Track, List<Track>) -> Unit,
     onTogglePlayPause: () -> Unit = {},
     onPlayArtist: (String) -> Unit = {},
+    onToggleLike: (Track) -> Unit = {},
     onDislikeTrack: (Track) -> Unit = {},
     onPlayNextPlaylist: (List<Track>, String) -> Unit = { _, _ -> },
     onAddPlaylistToQueue: (List<Track>, String) -> Unit = { _, _ -> },
@@ -630,7 +636,8 @@ fun HomeScreen(
                         .padding(horizontal = 20.dp),
                     shape = SquircleShape(22.dp),
                     color = tokens.bgRaised,
-                    border = BorderStroke(1.dp, tokens.hairlineDefault)
+                    border = BorderStroke(1.dp, tokens.hairlineDefault),
+                    shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
@@ -695,20 +702,45 @@ fun HomeScreen(
         val isPlaylistCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
         val isPlaylistPlaying = isPlaylistCurrent && playback.isPlaying
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+        val actionFill = if (tokens.isDark) Color.White.copy(alpha = 0.08f) else tokens.bgOverlay
+        val actionBorder = if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
         ModalBottomSheet(
             onDismissRequest = { openedPlaylist = null },
             sheetState = sheetState,
             shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = Color.Transparent,
+            containerColor = tokens.accentBackground.bgBottom,
             contentColor = tokens.fgPrimary,
             dragHandle = null
         ) {
-            LiquidGlassFrostedSheet {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                tokens.accentBackground.bgTop,
+                                tokens.accentBackground.bgMid,
+                                tokens.accentBackground.bgBottom
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 14.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -716,7 +748,7 @@ fun HomeScreen(
                 ) {
                     PlaylistCoverBanner(
                         tracks = playlist.tracks,
-                        modifier = Modifier.size(76.dp),
+                        modifier = Modifier.size(72.dp),
                         cornerRadius = 16.dp
                     )
                     Column(modifier = Modifier.weight(1f)) {
@@ -755,7 +787,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(16.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
@@ -772,7 +804,7 @@ fun HomeScreen(
                             contentColor = tokens.onAccent
                         ),
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
@@ -782,24 +814,26 @@ fun HomeScreen(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(5.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (isPlaylistPlaying) "Pause" else "Play Mix",
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Surface(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .clickable(enabled = playlist.tracks.isNotEmpty()) {
                                 val shuffled = playlist.tracks.shuffled()
                                 onPlayTrack(shuffled.first(), shuffled)
                             },
                         shape = CircleShape,
-                        color = tokens.bgElevated
+                        color = actionFill,
+                        border = BorderStroke(1.dp, actionBorder)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle", tint = tokens.fgPrimary, modifier = Modifier.size(18.dp))
@@ -807,13 +841,14 @@ fun HomeScreen(
                     }
                     Surface(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .clickable(enabled = playlist.tracks.isNotEmpty()) {
                                 onPlayNextPlaylist(playlist.tracks, playlist.title)
                             },
                         shape = CircleShape,
-                        color = tokens.bgElevated
+                        color = actionFill,
+                        border = BorderStroke(1.dp, actionBorder)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.QueuePlayNext, contentDescription = "Play playlist next", tint = tokens.fgPrimary, modifier = Modifier.size(18.dp))
@@ -821,13 +856,14 @@ fun HomeScreen(
                     }
                     Surface(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .clickable(enabled = playlist.tracks.isNotEmpty()) {
                                 onAddPlaylistToQueue(playlist.tracks, playlist.title)
                             },
                         shape = CircleShape,
-                        color = tokens.bgElevated
+                        color = actionFill,
+                        border = BorderStroke(1.dp, actionBorder)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add playlist to queue", tint = tokens.fgPrimary, modifier = Modifier.size(18.dp))
@@ -838,12 +874,13 @@ fun HomeScreen(
                             .clip(CircleShape)
                             .clickable { onSaveSuggestedPlaylist(playlist) },
                         shape = CircleShape,
-                        color = if (isSaved) tokens.secondaryContainer else tokens.bgElevated
+                        color = if (isSaved) tokens.secondaryContainer else actionFill,
+                        border = BorderStroke(1.dp, if (isSaved) tokens.accent.copy(alpha = 0.4f) else actionBorder)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
@@ -853,18 +890,19 @@ fun HomeScreen(
                             )
                             Text(
                                 text = if (isSaved) "Saved" else "Save",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSaved) tokens.onSecondaryContainer else tokens.fgPrimary
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isSaved) tokens.onSecondaryContainer else tokens.fgPrimary,
+                                maxLines = 1
                             )
                         }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = tokens.hairlineSubtle)
+                HorizontalDivider(color = actionBorder)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(360.dp),
+                        .heightIn(max = (screenHeightDp * 0.46f).coerceIn(240f, 400f).dp),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
                     items(playlist.tracks, key = { "sheet_${playlist.id}_${it.id}" }) { track ->
@@ -905,6 +943,17 @@ fun HomeScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            val isLiked = track.id in likedTrackIds
+                            Icon(
+                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (isLiked) "Remove ${track.title} from Favorites" else "Add ${track.title} to Favorites",
+                                tint = if (isLiked) tokens.accent else tokens.fgTertiary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onToggleLike(track) }
+                                    .padding(6.dp)
+                                    .size(18.dp)
+                            )
                             Icon(
                                 imageVector = Icons.Rounded.ThumbDownOffAlt,
                                 contentDescription = "Dislike & remove ${track.title}",
@@ -968,7 +1017,8 @@ private fun HeroDaylistGlassCard(
             .clickable(onClick = onPlay),
         shape = SquircleShape(24.dp),
         color = cardBg,
-        border = BorderStroke(1.dp, cardBorder)
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = if (tokens.isDark) 0.dp else 2.5.dp
     ) {
         Column(
             modifier = Modifier
@@ -1130,7 +1180,8 @@ private fun MadeForYouGroupedCard(
         modifier = modifier,
         shape = SquircleShape(22.dp),
         color = cardBg,
-        border = BorderStroke(1.dp, cardBorder)
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = if (tokens.isDark) 0.dp else 2.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             playlists.forEachIndexed { index, playlist ->

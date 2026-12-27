@@ -96,6 +96,7 @@ import com.example.data.repository.SearchSuggestion
 import com.example.data.repository.SuggestionSource
 import com.example.model.Track
 import com.example.ui.SearchUiState
+import com.example.ui.components.LocalLargeScreenForestPalette
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.components.TrackListRow
 import com.example.ui.theme.LocalShadeTokens
@@ -132,6 +133,7 @@ fun SearchScreen(
     onPlayCollection: (Track, List<Track>) -> Unit = { t, q -> onPlayTrack(t, q) }
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
@@ -202,7 +204,8 @@ fun SearchScreen(
                 .fillMaxSize()
                 .widthIn(max = 1040.dp)
         ) {
-            // ---- Top Header & Search Bar ----
+            // ---- Top Header & Search Bar (shown on phones; large screens use the top shell search pill) ----
+            if (forestPalette == null) {
             val glassFill = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.85f)
             val glassFillFocused = if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.bgRaised
             val glassBorder = if (tokens.isDark) Color.White.copy(alpha = 0.13f) else tokens.hairlineDefault
@@ -344,6 +347,9 @@ fun SearchScreen(
                         .fillMaxWidth()
                         .testTag("search_input")
                 )
+            }
+            } else {
+                Spacer(Modifier.height(14.dp))
             }
 
             // ---- Filter Chips Row (visible whenever a query is active) ----

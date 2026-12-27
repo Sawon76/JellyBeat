@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -78,10 +79,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.audio.ShortSongFilter
@@ -416,8 +421,12 @@ private fun ShareMethodButton(
     onClick: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
-    val cardFill = if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
-    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
+    val forestPalette = LocalLargeScreenForestPalette.current
+    val cardFill = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
+    val cardBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
+    val accentColor = forestPalette?.sageAccent ?: tokens.accent
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -436,21 +445,21 @@ private fun ShareMethodButton(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(SquircleShape(10.dp))
-                    .background(tokens.accent.copy(alpha = 0.14f)),
+                    .background(forestPalette?.sageAccentSoft ?: tokens.accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = tokens.fgPrimary
+                    color = forestPalette?.titleText ?: tokens.fgPrimary
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = tokens.fgTertiary
+                    color = forestPalette?.secondaryText ?: tokens.fgTertiary
                 )
             }
         }
@@ -464,22 +473,22 @@ private fun ShareMethodButton(
  *  - "Scan QR" (on-device CameraX + ZXing; requests CAMERA permission ONLY when tapped)
  *  - Mandatory **Import Preview** screen before saving anything
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImportJellyBeatPlaylistSheet(
+internal fun ImportJellyBeatPlaylistBody(
     initialPayload: JellyBeatPlaylistShare.SharedPlaylistPayload? = null,
     initialError: String? = null,
     existingPlaylists: List<PlaylistEntity>,
     localLibraryTracks: List<Track>,
     hideShortSongsEnabled: Boolean = true,
     minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS,
+    showHeader: Boolean = false,
     onConfirmImport: (name: String, tracks: List<Track>, mergeIntoPlaylistId: Long?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var payload by remember(initialPayload) { mutableStateOf(initialPayload) }
     var errorMsg by remember(initialError) { mutableStateOf(initialError) }
@@ -566,39 +575,44 @@ fun ImportJellyBeatPlaylistSheet(
         }
     }
 
-    val cardFill = if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
-    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
+    val cardFill = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
+    val cardBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color.Transparent,
-        dragHandle = null
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (showHeader) Modifier.padding(horizontal = 22.dp, vertical = if (forestPalette != null) 20.dp else 10.dp)
+                else Modifier
+            ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        LiquidGlassFrostedSheet(
-            cornerRadius = 28.dp,
-            showDragHandle = true
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        if (showHeader) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (payload != null) "Import Preview" else "Import JellyBeat Playlist",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.fgPrimary
+                Text(
+                    text = if (payload != null) "Import Preview" else "Import JellyBeat Playlist",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.titleLarge.fontFamily,
+                        fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold,
+                        fontSize = if (forestPalette != null) 22.sp else MaterialTheme.typography.titleLarge.fontSize
+                    ),
+                    color = forestPalette?.titleText ?: tokens.fgPrimary
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = forestPalette?.secondaryText ?: tokens.fgSecondary
                     )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = tokens.fgSecondary)
-                    }
                 }
+            }
+        }
 
                 if (!errorMsg.isNullOrBlank()) {
                     Surface(
@@ -848,6 +862,79 @@ fun ImportJellyBeatPlaylistSheet(
                 }
 
                 Spacer(Modifier.height(10.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ImportJellyBeatPlaylistSheet(
+    initialPayload: JellyBeatPlaylistShare.SharedPlaylistPayload? = null,
+    initialError: String? = null,
+    existingPlaylists: List<PlaylistEntity>,
+    localLibraryTracks: List<Track>,
+    hideShortSongsEnabled: Boolean = true,
+    minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS,
+    onConfirmImport: (name: String, tracks: List<Track>, mergeIntoPlaylistId: Long?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val importBody: @Composable () -> Unit = {
+        ImportJellyBeatPlaylistBody(
+            initialPayload = initialPayload,
+            initialError = initialError,
+            existingPlaylists = existingPlaylists,
+            localLibraryTracks = localLibraryTracks,
+            hideShortSongsEnabled = hideShortSongsEnabled,
+            minSongDurationMs = minSongDurationMs,
+            showHeader = true,
+            onConfirmImport = onConfirmImport,
+            onDismiss = onDismiss
+        )
+    }
+
+    if (forestPalette != null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 500.dp)
+                    .fillMaxWidth(0.90f)
+                    .heightIn(max = 660.dp),
+                shape = SquircleShape(28.dp),
+                color = forestPalette.bgTop,
+                border = BorderStroke(1.dp, forestPalette.glassBorder),
+                shadowElevation = 20.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(forestPalette.bgTop, forestPalette.bgMid, forestPalette.bgBottom)
+                            )
+                        )
+                ) {
+                    importBody()
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = Color.Transparent,
+            dragHandle = null
+        ) {
+            LiquidGlassFrostedSheet(
+                cornerRadius = 28.dp,
+                showDragHandle = true
+            ) {
+                importBody()
             }
         }
     }

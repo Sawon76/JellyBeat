@@ -11,9 +11,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -104,6 +110,7 @@ fun ListenTogetherSheet(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -129,33 +136,52 @@ fun ListenTogetherSheet(
         }
     }
 
-    val cardBg = if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
-    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
+    val cardBg = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
+    val cardBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.12f) else tokens.hairlineDefault
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = tokens.bgRaised,
-        contentColor = tokens.fgPrimary,
-        shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = null
-    ) {
-        val accentWash = Brush.verticalGradient(
-            colors = listOf(
-                tokens.accent.copy(alpha = 0.20f),
-                tokens.bgRaised,
-                tokens.bgBase
+    val sheetContent: @Composable () -> Unit = {
+        val accentWash = if (forestPalette != null) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    forestPalette.bgTop,
+                    forestPalette.bgMid,
+                    forestPalette.bgBottom
+                )
             )
-        )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    tokens.accentBackground.bgTop,
+                    tokens.accentBackground.bgMid,
+                    tokens.accentBackground.bgBottom
+                )
+            )
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(accentWash)
+                .then(
+                    if (forestPalette == null) Modifier.navigationBarsPadding().imePadding()
+                    else Modifier
+                )
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp, vertical = if (forestPalette != null) 20.dp else 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (forestPalette == null) {
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 12.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                )
+            }
             // Header row matching ListenIdentifySheet & SmartSleepSheet
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -166,14 +192,18 @@ fun ListenTogetherSheet(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_listen_together),
                         contentDescription = "Listen Together",
-                        tint = tokens.accent,
+                        tint = forestPalette?.sageAccent ?: tokens.accent,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Listen Together",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.fgPrimary
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.titleMedium.fontFamily,
+                            fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold,
+                            fontSize = if (forestPalette != null) 22.sp else MaterialTheme.typography.titleMedium.fontSize
+                        ),
+                        color = forestPalette?.titleText ?: tokens.fgPrimary
                     )
                 }
                 IconButton(
@@ -183,7 +213,7 @@ fun ListenTogetherSheet(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close",
-                        tint = tokens.fgSecondary
+                        tint = forestPalette?.secondaryText ?: tokens.fgSecondary
                     )
                 }
             }
@@ -293,8 +323,16 @@ fun ListenTogetherSheet(
                                 }
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (selected) tokens.accent else Color.Transparent,
-                                    border = if (selected) null else BorderStroke(1.dp, cardBorder),
+                                    color = if (selected) {
+                                        forestPalette?.sageAccentSoft ?: tokens.accent
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    border = if (selected) {
+                                        if (forestPalette != null) BorderStroke(1.dp, forestPalette.glassBorderActive) else null
+                                    } else {
+                                        BorderStroke(1.dp, cardBorder)
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(CircleShape)
@@ -308,7 +346,11 @@ fun ListenTogetherSheet(
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         ),
-                                        color = if (selected) tokens.onAccent else tokens.fgPrimary,
+                                        color = if (selected) {
+                                            forestPalette?.titleText ?: tokens.onAccent
+                                        } else {
+                                            forestPalette?.secondaryText ?: tokens.fgPrimary
+                                        },
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(vertical = 8.dp)
                                     )
@@ -321,8 +363,8 @@ fun ListenTogetherSheet(
                             enabled = !state.isBusy,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = tokens.accent,
-                                contentColor = tokens.onAccent
+                                containerColor = forestPalette?.sageAccent ?: tokens.accent,
+                                contentColor = forestPalette?.onPlayButton ?: tokens.onAccent
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -330,7 +372,7 @@ fun ListenTogetherSheet(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = tokens.onAccent
+                                    color = forestPalette?.onPlayButton ?: tokens.onAccent
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -960,6 +1002,37 @@ fun ListenTogetherSheet(
             }
 
             Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (forestPalette != null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(0.90f)
+                    .heightIn(max = 660.dp),
+                shape = SquircleShape(28.dp),
+                color = forestPalette.bgTop,
+                border = BorderStroke(1.dp, forestPalette.glassBorder),
+                shadowElevation = 20.dp
+            ) {
+                sheetContent()
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = tokens.accentBackground.bgBottom,
+            contentColor = tokens.fgPrimary,
+            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = null
+        ) {
+            sheetContent()
         }
     }
 }

@@ -117,6 +117,7 @@ import com.example.data.local.UserSettings
 import com.example.data.repository.ArtistSuggestion
 import com.example.model.Track
 import com.example.ui.components.LiquidGlassToggle
+import com.example.ui.components.LocalLargeScreenForestPalette
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.AppIconPreset
@@ -2487,6 +2488,7 @@ private fun ExpandableSettingsCard(
         shape = SquircleShape(24.dp),
         color = outerFill,
         border = BorderStroke(1.dp, outerBorder),
+        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2563,6 +2565,7 @@ private fun SettingsCard(
         shape = SquircleShape(24.dp),
         color = glassFill,
         border = BorderStroke(1.dp, glassBorder),
+        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -2709,6 +2712,7 @@ private fun AppearanceSettingsCard(
         shape = SquircleShape(24.dp),
         color = outerFill,
         border = BorderStroke(1.dp, outerBorder),
+        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2738,6 +2742,7 @@ private fun AppearanceSettingsCard(
                 Spacer(Modifier.width(14.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
+                    val forestPalette = LocalLargeScreenForestPalette.current
                     Text(
                         text = "Appearance",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -2745,7 +2750,11 @@ private fun AppearanceSettingsCard(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${themePreset.label} · ${accentPreset.label}",
+                        text = if (forestPalette != null) {
+                            "App Icon · ${appIconPreset.label}"
+                        } else {
+                            "${themePreset.label} · ${accentPreset.label}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.fgSecondary
                     )
@@ -2776,10 +2785,13 @@ private fun AppearanceSettingsCard(
                         .fillMaxWidth()
                         .padding(start = 18.dp, end = 18.dp, bottom = 22.dp)
                 ) {
+                    val forestPalette = LocalLargeScreenForestPalette.current
                     HorizontalDivider(thickness = 1.dp, color = dividerColor)
                     Spacer(Modifier.height(18.dp))
 
-                    // Theme Studio section
+                    if (forestPalette == null) {
+                    // Theme Studio section (Calm Dark & Calm Light only)
+                    val studioThemes = remember { listOf(ShadeThemePreset.CALM, ShadeThemePreset.CALM_LIGHT) }
                     Text(
                         text = "Theme Studio",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -2787,35 +2799,25 @@ private fun AppearanceSettingsCard(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "${ShadeThemePreset.entries.size} crafted JellyBeat palettes",
+                        text = "Calm Dark & Calm Light",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.fgTertiary
                     )
                     Spacer(Modifier.height(14.dp))
 
-                    // 3 x 2 grid of miniature window theme preview cards
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    // 2-column row of miniature window theme preview cards
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        ShadeThemePreset.entries.chunked(3).forEach { rowPresets ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                rowPresets.forEach { preset ->
-                                    ThemeStudioPresetCard(
-                                        preset = preset,
-                                        selected = themePreset == preset,
-                                        activeAccent = tokens.accent,
-                                        onClick = { onSelectTheme(preset) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(3 - rowPresets.size) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
+                        studioThemes.forEach { preset ->
+                            ThemeStudioPresetCard(
+                                preset = preset,
+                                selected = themePreset == preset,
+                                activeAccent = tokens.accent,
+                                onClick = { onSelectTheme(preset) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
 
@@ -2940,6 +2942,7 @@ private fun AppearanceSettingsCard(
                     Spacer(Modifier.height(20.dp))
                     HorizontalDivider(thickness = 1.dp, color = dividerColor)
                     Spacer(Modifier.height(18.dp))
+                    }
 
                     // App Icon section
                     Text(

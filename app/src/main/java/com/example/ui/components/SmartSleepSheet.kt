@@ -4,15 +4,20 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
@@ -77,16 +82,16 @@ fun SmartSleepSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = tokens.bgRaised,
+        containerColor = tokens.accentBackground.bgBottom,
         contentColor = tokens.fgPrimary,
         shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = null
     ) {
         val accentWash = Brush.verticalGradient(
             colors = listOf(
-                tokens.accent.copy(alpha = 0.20f),
-                tokens.bgRaised,
-                tokens.bgBase
+                tokens.accentBackground.bgTop,
+                tokens.accentBackground.bgMid,
+                tokens.accentBackground.bgBottom
             )
         )
 
@@ -94,10 +99,21 @@ fun SmartSleepSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(accentWash)
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Header row matching ListenIdentifySheet
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 12.dp)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(tokens.fgTertiary.copy(alpha = 0.36f))
+            )
+
+            // Header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -106,13 +122,13 @@ fun SmartSleepSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.Bedtime,
-                        contentDescription = "Smart Sleep",
+                        contentDescription = "Sleep",
                         tint = tokens.accent,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Smart Sleep",
+                        text = "Sleep",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = tokens.fgPrimary
                     )

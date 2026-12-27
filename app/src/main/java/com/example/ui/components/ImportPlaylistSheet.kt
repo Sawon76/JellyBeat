@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,11 +64,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.audio.ShortSongFilter
+import com.example.data.local.PlaylistEntity
 import com.example.importer.ImportProgressState
 import com.example.importer.ImportedPlaylistDraft
 import com.example.importer.ImportedTrackItem
@@ -73,6 +83,7 @@ import com.example.importer.PlaylistImportCoordinator
 import com.example.importer.PlaylistUrlParser
 import com.example.importer.TrackMatchStatus
 import com.example.model.Track
+import com.example.share.JellyBeatPlaylistShare
 import com.example.ui.theme.LocalShadeTokens
 
 /**
@@ -84,15 +95,31 @@ import com.example.ui.theme.LocalShadeTokens
 @Composable
 fun ImportPlaylistSheet(
     initialSharedUrl: String? = null,
+    initialTab: Int = 0,
+    initialOfflinePayload: JellyBeatPlaylistShare.SharedPlaylistPayload? = null,
+    initialOfflineError: String? = null,
+    existingPlaylists: List<PlaylistEntity> = emptyList(),
+    localLibraryTracks: List<Track> = emptyList(),
+    hideShortSongsEnabled: Boolean = true,
+    minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS,
     onSavePlaylist: (name: String, description: String, tracks: List<Track>) -> Unit,
+    onConfirmOfflineImport: (name: String, tracks: List<Track>, mergeIntoPlaylistId: Long?) -> Unit = { name, tracks, _ ->
+        onSavePlaylist(name, "Imported offline playlist", tracks)
+    },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val effectiveAccent = forestPalette?.sageAccent ?: tokens.accent
+    val effectiveOnAccent = forestPalette?.onPlayButton ?: tokens.onAccent
     val importState by PlaylistImportCoordinator.state.collectAsStateWithLifecycle()
 
+    var selectedTab by rememberSaveable(initialTab, initialOfflinePayload, initialOfflineError) {
+        mutableStateOf(if (initialOfflinePayload != null || !initialOfflineError.isNullOrBlank()) 1 else initialTab.coerceIn(0, 1))
+    }
     var urlInput by remember(initialSharedUrl) { mutableStateOf(initialSharedUrl.orEmpty()) }
     var manualOverrideTarget by remember { mutableStateOf<Pair<Int, ImportedTrackItem>?>(null) }
     var manualLinkInput by remember { mutableStateOf("") }
@@ -101,23 +128,16 @@ fun ImportPlaylistSheet(
     // Auto-start if launched from an Android "Share to JellyBeat" intent
     LaunchedEffect(initialSharedUrl) {
         if (!initialSharedUrl.isNullOrBlank() && importState is ImportProgressState.Idle) {
+            selectedTab = 0
             PlaylistImportCoordinator.startImport(context, initialSharedUrl)
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color.Transparent,
-        contentColor = tokens.fgPrimary,
-        shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = null
-    ) {
-        LiquidGlassFrostedSheet {
+    val sheetBody: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = 22.dp, vertical = if (forestPalette != null) 20.dp else 18.dp)
         ) {
             // Header
             Row(
@@ -129,24 +149,100 @@ fun ImportPlaylistSheet(
                     Icon(
                         imageVector = Icons.Rounded.PlaylistAdd,
                         contentDescription = null,
-                        tint = tokens.accent,
+                        tint = effectiveAccent,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Import Playlist",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.fgPrimary
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = if (forestPalette != null) FontFamily.Serif else MaterialTheme.typography.titleMedium.fontFamily,
+                            fontWeight = if (forestPalette != null) FontWeight.Normal else FontWeight.Bold,
+                            fontSize = if (forestPalette != null) 22.sp else MaterialTheme.typography.titleMedium.fontSize
+                        ),
+                        color = forestPalette?.titleText ?: tokens.fgPrimary
                     )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = tokens.fgSecondary)
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = forestPalette?.secondaryText ?: tokens.fgSecondary)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Unified 2-tab switcher: YouTube / Spotify link vs From Friend (file / share code / QR)
+            val tabTrackBg = forestPalette?.glassSurface
+                ?: if (tokens.isDark) Color.White.copy(alpha = 0.06f) else tokens.bgOverlay
+            val tabTrackBorder = forestPalette?.glassBorder
+                ?: if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
+            Surface(
+                shape = CircleShape,
+                color = tabTrackBg,
+                border = BorderStroke(1.dp, tabTrackBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("YouTube / Spotify", "From Friend").forEachIndexed { idx, label ->
+                        val active = selectedTab == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) {
+                                        forestPalette?.sageAccentSoft ?: tokens.accent
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .then(
+                                    if (active && forestPalette != null) {
+                                        Modifier.border(1.dp, forestPalette.glassBorderActive, CircleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { selectedTab = idx }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) {
+                                    forestPalette?.titleText ?: tokens.onAccent
+                                } else {
+                                    forestPalette?.secondaryText ?: tokens.fgSecondary
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
             Spacer(Modifier.height(14.dp))
 
-            when (val state = importState) {
+            if (selectedTab == 1) {
+                ImportJellyBeatPlaylistBody(
+                    initialPayload = initialOfflinePayload,
+                    initialError = initialOfflineError,
+                    existingPlaylists = existingPlaylists,
+                    localLibraryTracks = localLibraryTracks,
+                    hideShortSongsEnabled = hideShortSongsEnabled,
+                    minSongDurationMs = minSongDurationMs,
+                    showHeader = false,
+                    onConfirmImport = onConfirmOfflineImport,
+                    onDismiss = onDismiss
+                )
+            } else when (val state = importState) {
                 is ImportProgressState.Idle,
                 is ImportProgressState.Error -> {
                     val parsed = remember(urlInput) {
@@ -160,14 +256,16 @@ fun ImportPlaylistSheet(
                         placeholder = {
                             Text(
                                 "Paste Spotify or YouTube playlist link",
-                                color = tokens.fgTertiary
+                                color = forestPalette?.secondaryText ?: tokens.fgTertiary
                             )
                         },
                         singleLine = true,
                         shape = SquircleShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = tokens.accent,
-                            unfocusedBorderColor = tokens.hairlineStrong,
+                            focusedContainerColor = forestPalette?.glassSurfaceElevated ?: Color.Transparent,
+                            unfocusedContainerColor = forestPalette?.glassSurfaceElevated ?: Color.Transparent,
+                            focusedBorderColor = forestPalette?.glassBorderActive ?: tokens.accent,
+                            unfocusedBorderColor = forestPalette?.glassBorder ?: tokens.hairlineStrong,
                             focusedTextColor = tokens.fgPrimary,
                             unfocusedTextColor = tokens.fgPrimary,
                             cursorColor = tokens.accent
@@ -377,6 +475,60 @@ fun ImportPlaylistSheet(
 
             Spacer(Modifier.height(10.dp))
         }
+    }
+
+    if (forestPalette != null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 500.dp)
+                    .fillMaxWidth(0.90f)
+                    .heightIn(max = 640.dp),
+                shape = SquircleShape(28.dp),
+                color = forestPalette.bgTop,
+                border = BorderStroke(1.dp, forestPalette.glassBorder),
+                shadowElevation = 20.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(forestPalette.bgTop, forestPalette.bgMid, forestPalette.bgBottom)
+                            )
+                        )
+                ) {
+                    sheetBody()
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = tokens.accentBackground.bgBottom,
+            contentColor = tokens.fgPrimary,
+            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = null
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                tokens.accentBackground.bgTop,
+                                tokens.accentBackground.bgMid,
+                                tokens.accentBackground.bgBottom
+                            )
+                        )
+                    )
+            ) {
+                sheetBody()
+            }
         }
     }
 
