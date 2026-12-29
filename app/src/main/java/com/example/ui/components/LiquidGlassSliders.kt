@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
@@ -68,20 +69,31 @@ fun LiquidGlassHorizontalSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     enabled: Boolean = true,
     activeTrackColor: Color? = null,
-    inactiveTrackColor: Color? = null
+    inactiveTrackColor: Color? = null,
+    step: Float = 0f,
+    onDoubleTapReset: (() -> Unit)? = null
 ) {
     val tokens = LocalShadeTokens.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val viewConfig = LocalViewConfiguration.current
     val coroutineScope = rememberCoroutineScope()
 
     val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnDoubleTapReset by rememberUpdatedState(onDoubleTapReset)
     val currentRange by rememberUpdatedState(valueRange)
+    val currentStep by rememberUpdatedState(step)
 
     val activeCol = activeTrackColor ?: tokens.accent
     val inactiveCol = inactiveTrackColor ?: if (tokens.isDark) {
-        Color(0xFF232825)
+        Color.White.copy(alpha = 0.24f)
     } else {
-        Color(0xFFD5DAD7)
+        Color.Black.copy(alpha = 0.16f)
+    }
+    val zeroTickColor = if (tokens.isDark) {
+        Color.White.copy(alpha = 0.45f)
+    } else {
+        Color.Black.copy(alpha = 0.30f)
     }
 
     val runtimeShader = remember(context) { loadSliderRuntimeShader(context) }
@@ -93,6 +105,7 @@ fun LiquidGlassHorizontalSlider(
     val lensInflate = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
     var dragVelPx by remember { mutableFloatStateOf(0f) }
+    var lastTapUptimeMs by remember { mutableLongStateOf(0L) }
     var glassJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(isDragging) {
@@ -150,11 +163,38 @@ fun LiquidGlassHorizontalSlider(
                 if (enabled) {
                     Modifier.pointerInput(Unit) {
                         val sidePadPx = sidePad.toPx()
+                        val doubleTapTimeout = viewConfig.doubleTapTimeoutMillis
+                        val touchSlop = viewConfig.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
-                            isDragging = true
+
+                            val now = down.uptimeMillis
+                            val isDoubleTapCandidate = currentOnDoubleTapReset != null &&
+                                (now - lastTapUptimeMs) in 1..doubleTapTimeout
+
                             inflateThumb()
+
+                            if (isDoubleTapCandidate) {
+                                lastTapUptimeMs = 0L
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnDoubleTapReset?.invoke()
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id }
+                                        ?: ev.changes.firstOrNull()
+                                    if (ch == null || !ch.pressed) {
+                                        deflateThumb()
+                                        break
+                                    }
+                                    ch.consume()
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            lastTapUptimeMs = now
+                            isDragging = true
+                            var movedFar = false
 
                             val velocityTracker = VelocityTracker()
                             velocityTracker.addPosition(down.uptimeMillis, down.position)
@@ -164,7 +204,14 @@ fun LiquidGlassHorizontalSlider(
                                 val maxX = (size.width - sidePadPx).coerceAtLeast(minX + 1f)
                                 val f = ((x - minX) / (maxX - minX)).coerceIn(0f, 1f)
                                 val r = currentRange
-                                val nextVal = r.start + f * (r.endInclusive - r.start)
+                                val rawVal = r.start + f * (r.endInclusive - r.start)
+                                val s = currentStep
+                                val nextVal = if (s > 0f) {
+                                    (kotlin.math.round((rawVal - r.start) / s) * s + r.start)
+                                        .coerceIn(r.start, r.endInclusive)
+                                } else {
+                                    rawVal
+                                }
                                 currentOnValueChange(nextVal)
                             }
 
@@ -177,11 +224,15 @@ fun LiquidGlassHorizontalSlider(
                                 if (change == null || !change.pressed) {
                                     isDragging = false
                                     dragVelPx = 0f
+                                    if (movedFar) lastTapUptimeMs = 0L
                                     deflateThumb()
                                     break
                                 }
                                 val delta = change.positionChange()
                                 if (delta != Offset.Zero) {
+                                    if (abs(change.position.x - down.position.x) > touchSlop) {
+                                        movedFar = true
+                                    }
                                     change.consume()
                                     velocityTracker.addPosition(change.uptimeMillis, change.position)
                                     val vx = velocityTracker.calculateVelocity().x
@@ -300,9 +351,14 @@ fun LiquidGlassVerticalEqSlider(
 
     val activeCol = activeTrackColor ?: tokens.accent
     val inactiveCol = inactiveTrackColor ?: if (tokens.isDark) {
-        Color(0xFF232825)
+        Color.White.copy(alpha = 0.24f)
     } else {
-        Color(0xFFD5DAD7)
+        Color.Black.copy(alpha = 0.16f)
+    }
+    val zeroTickColor = if (tokens.isDark) {
+        Color.White.copy(alpha = 0.45f)
+    } else {
+        Color.Black.copy(alpha = 0.30f)
     }
 
     val runtimeShader = remember(context) { loadSliderRuntimeShader(context) }
@@ -363,7 +419,7 @@ fun LiquidGlassVerticalEqSlider(
     val restThumbH = 18.dp
     val inflatedThumbW = 38.dp
     val inflatedThumbH = 25.dp
-    val trackWidth = 5.dp
+    val trackWidth = 6.dp
     val vertPad = 16.dp
 
     Canvas(
@@ -413,12 +469,13 @@ fun LiquidGlassVerticalEqSlider(
                             fun emitForY(y: Float) {
                                 val topY = vertPadPx
                                 val botY = (size.height - vertPadPx).coerceAtLeast(topY + 1f)
-                                // Top = maxMb (+1200), Bottom = minMb (-1200)
+                                // Top = maxMb (+1200), Bottom = minMb (-1200), quantized to 0.5 dB (50 mB) steps
                                 val f = (1f - ((y - topY) / (botY - topY))).coerceIn(0f, 1f)
-                                val rawMb = (minMb + f * (maxMb - minMb)).toInt()
-                                // Subtle magnetic snap around 0 dB (+/- 25 mB) for effortless centering
-                                val snappedMb = if (abs(rawMb) <= 25) 0 else rawMb
-                                currentOnValueChange(snappedMb)
+                                val rawMb = minMb + f * (maxMb - minMb)
+                                val quantizedMb = ((rawMb / 50f).let { kotlin.math.round(it) } * 50f)
+                                    .toInt()
+                                    .coerceIn(minMb, maxMb)
+                                currentOnValueChange(quantizedMb)
                             }
 
                             emitForY(down.position.y)
@@ -492,6 +549,16 @@ fun LiquidGlassVerticalEqSlider(
         // Bipolar active track range: from center (0 dB) to current thumbY
         val activeStart = min(midY, thumbY)
         val activeEnd = max(midY, thumbY)
+
+        // Draw crisp 0 dB center reference tick across the track behind the thumb
+        val tickHalfW = 9.dp.toPx()
+        drawLine(
+            color = zeroTickColor,
+            start = Offset(cx - tickHalfW, midY),
+            end = Offset(cx + tickHalfW, midY),
+            strokeWidth = 1.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
             runtimeShader.setFloatUniform("resolution", size.width, size.height)

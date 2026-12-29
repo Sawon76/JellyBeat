@@ -32,6 +32,17 @@ data class InnerTubeStreamResult(
     val loudnessDb: Float? = null
 )
 
+data class InnerTubeGenreCategory(
+    val title: String,
+    val browseId: String,
+    val params: String = ""
+)
+
+data class InnerTubeBrowseShelf(
+    val title: String,
+    val tracks: List<Track>
+)
+
 /**
  * YouTube Music InnerTube / InnerTubeX (`youtubei/v1`) API wrapper.
  *
@@ -126,6 +137,7 @@ class YouTubeInnerTubeClient(
     // Only verified videoIds are cached (never expiring stream URLs).
     private val videoIdCache = ConcurrentHashMap<String, String>()
     private val artistAvatarCache = ConcurrentHashMap<String, String>()
+    private val durationMsCache = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var cachedVisitorData: String = ""
@@ -414,6 +426,276 @@ class YouTubeInnerTubeClient(
         val out = mutableListOf<Track>()
         collectPanelItems(root, out, hashSetOf(videoId))
         out.take(limit)
+    }
+
+    /**
+     * Fetches tracks from a YouTube Music `browse` endpoint (e.g. `FEmusic_charts`,
+     * `FEmusic_explore`, `FEmusic_new_releases`, or a genre/playlist browseId).
+     */
+    suspend fun fetchBrowseTracks(
+        browseId: String,
+        params: String? = null,
+        gl: String = "US",
+        limit: Int = 35
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val root = postMusicInnerTube(
+            baseUrl = YT_MUSIC_BROWSE_URL,
+            gl = gl,
+            http = client
+        ) {
+            put("browseId", browseId)
+            if (!params.isNullOrBlank()) put("params", params)
+        } ?: return@withContext emptyList()
+        captureVisitorData(root)
+        val out = mutableListOf<Track>()
+        val seen = hashSetOf<String>()
+        collectMusicItems(root, out, seen)
+        collectTwoRowMusicItems(root, out, seen)
+        resolveMissingDurations(out.take(limit))
+    }
+
+    /**
+     * Fetches titled shelves from a YouTube Music `browse` page (such as `FEmusic_charts`
+     * or `FEmusic_explore`) so callers can distinguish Trending vs Top Songs vs New Releases.
+     */
+    suspend fun fetchBrowseShelves(
+        browseId: String,
+        params: String? = null,
+        gl: String = "US",
+        maxTracksPerShelf: Int = 30
+    ): List<InnerTubeBrowseShelf> = withContext(Dispatchers.IO) {
+        val root = postMusicInnerTube(
+            baseUrl = YT_MUSIC_BROWSE_URL,
+            gl = gl,
+            http = client
+        ) {
+            put("browseId", browseId)
+            if (!params.isNullOrBlank()) put("params", params)
+        } ?: return@withContext emptyList()
+        captureVisitorData(root)
+        val shelves = mutableListOf<InnerTubeBrowseShelf>()
+        collectBrowseShelves(root, shelves, maxTracksPerShelf)
+        shelves.map { shelf ->
+            shelf.copy(tracks = resolveMissingDurations(shelf.tracks))
+        }
+    }
+
+    /**
+     * Resolves missing (`<= 0`) durations in parallel batches for tracks returned by YouTube Music
+     * `browse` two-row cards (`FEmusic_charts`, `FEmusic_new_releases`), caching resolved durations
+     * by videoId so each track is fetched at most once.
+     */
+    suspend fun resolveMissingDurations(tracks: List<Track>): List<Track> = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext tracks
+        tracks.forEach { t ->
+            val vid = t.youtubeVideoId()
+            if (vid.isNotBlank() && t.durationMs > 0L) {
+                durationMsCache[vid] = t.durationMs
+            }
+        }
+        val missingVids = tracks
+            .filter { it.durationMs <= 0L }
+            .map { it.youtubeVideoId() }
+            .filter { it.isNotBlank() && !durationMsCache.containsKey(it) }
+            .distinct()
+            .take(18)
+
+        if (missingVids.isNotEmpty()) {
+            coroutineScope {
+                missingVids.chunked(6).forEach { batch ->
+                    batch.map { vid ->
+                        launch {
+                            val durMs = fetchVideoDurationMs(vid)
+                            if (durMs > 0L) durationMsCache[vid] = durMs
+                        }
+                    }
+                }
+            }
+        }
+
+        tracks.map { t ->
+            if (t.durationMs > 0L) {
+                t
+            } else {
+                val cached = durationMsCache[t.youtubeVideoId()] ?: 0L
+                if (cached > 0L) t.copy(durationMs = cached) else t
+            }
+        }
+    }
+
+    private suspend fun fetchVideoDurationMs(videoId: String): Long {
+        if (!VIDEO_ID_REGEX.matches(videoId)) return 0L
+        val root = postMusicInnerTube(
+            baseUrl = YT_MUSIC_NEXT_URL,
+            gl = "US",
+            http = client
+        ) {
+            put("videoId", videoId)
+            put("isAudioOnly", true)
+        } ?: return 0L
+        captureVisitorData(root)
+        val panel = mutableListOf<Track>()
+        collectPanelItems(root, panel, hashSetOf())
+        return panel.firstOrNull { it.pipedVideoId == videoId && it.durationMs > 0L }?.durationMs ?: 0L
+    }
+
+    /**
+     * Fetches live Moods & Genres navigation buttons from `FEmusic_moods_and_genres`.
+     */
+    suspend fun fetchMoodsAndGenres(gl: String = "US"): List<InnerTubeGenreCategory> =
+        withContext(Dispatchers.IO) {
+            val root = postMusicInnerTube(
+                baseUrl = YT_MUSIC_BROWSE_URL,
+                gl = gl,
+                http = client
+            ) {
+                put("browseId", "FEmusic_moods_and_genres")
+            } ?: return@withContext emptyList()
+            captureVisitorData(root)
+            val out = mutableListOf<InnerTubeGenreCategory>()
+            val seen = hashSetOf<String>()
+            collectGenreButtons(root, out, seen)
+            out
+        }
+
+    private fun collectBrowseShelves(
+        node: Any?,
+        out: MutableList<InnerTubeBrowseShelf>,
+        maxTracksPerShelf: Int
+    ) {
+        when (node) {
+            is JSONObject -> {
+                val shelf = node.optJSONObject("musicCarouselShelfRenderer")
+                    ?: node.optJSONObject("musicShelfRenderer")
+                if (shelf != null) {
+                    val headerTitle = joinRunsText(
+                        shelf.optJSONObject("header")
+                            ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                            ?.optJSONObject("title")
+                            ?.optJSONArray("runs")
+                            ?: shelf.optJSONObject("title")?.optJSONArray("runs")
+                    ).trim()
+                    val tracks = mutableListOf<Track>()
+                    val seen = hashSetOf<String>()
+                    collectMusicItems(shelf.opt("contents"), tracks, seen)
+                    collectTwoRowMusicItems(shelf.opt("contents"), tracks, seen)
+                    if (tracks.isNotEmpty()) {
+                        out.add(
+                            InnerTubeBrowseShelf(
+                                title = headerTitle,
+                                tracks = tracks.take(maxTracksPerShelf)
+                            )
+                        )
+                    }
+                    return
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectBrowseShelves(node.opt(keys.next()), out, maxTracksPerShelf)
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                collectBrowseShelves(node.opt(i), out, maxTracksPerShelf)
+            }
+        }
+    }
+
+    private fun collectTwoRowMusicItems(
+        node: Any?,
+        out: MutableList<Track>,
+        seenIds: MutableSet<String>
+    ) {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("musicTwoRowItemRenderer")?.let { renderer ->
+                    parseTwoRowMusicItemRenderer(renderer)?.let { t ->
+                        if (seenIds.add(t.pipedVideoId)) out.add(t)
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key == "musicTwoRowItemRenderer") continue
+                    collectTwoRowMusicItems(node.opt(key), out, seenIds)
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                collectTwoRowMusicItems(node.opt(i), out, seenIds)
+            }
+        }
+    }
+
+    private fun parseTwoRowMusicItemRenderer(renderer: JSONObject): Track? {
+        val videoId = renderer.optJSONObject("navigationEndpoint")
+            ?.optJSONObject("watchEndpoint")
+            ?.optString("videoId", "")
+            ?.trim()
+            ?.takeIf { VIDEO_ID_REGEX.matches(it) }
+            ?: renderer.optJSONObject("thumbnailOverlay")
+                ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                ?.optJSONObject("content")
+                ?.optJSONObject("musicPlayButtonRenderer")
+                ?.optJSONObject("playNavigationEndpoint")
+                ?.optJSONObject("watchEndpoint")
+                ?.optString("videoId", "")
+                ?.trim()
+                ?.takeIf { VIDEO_ID_REGEX.matches(it) }
+            ?: return null
+
+        val title = joinRunsText(renderer.optJSONObject("title")?.optJSONArray("runs")).trim()
+        if (title.isBlank()) return null
+
+        val subtitleSegs = splitSegments(renderer.optJSONObject("subtitle")?.optJSONArray("runs"))
+            .filterNot { seg ->
+                val lower = seg.lowercase()
+                lower in MUSIC_TYPE_LABELS || lower.endsWith("plays") || lower.endsWith("views")
+            }
+        val year = subtitleSegs.firstOrNull { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+        val nonYear = subtitleSegs.filterNot { it == year }
+        val thumbs = renderer.optJSONObject("thumbnailRenderer")
+            ?.optJSONObject("musicThumbnailRenderer")
+            ?.optJSONObject("thumbnail")
+            ?.optJSONArray("thumbnails")
+
+        return buildTrack(
+            videoId = videoId,
+            title = title,
+            artist = nonYear.getOrNull(0).orEmpty(),
+            album = nonYear.getOrNull(1).orEmpty(),
+            durationSec = 0L,
+            thumbnails = thumbs,
+            explicit = false,
+            releaseYear = year
+        )
+    }
+
+    private fun collectGenreButtons(
+        node: Any?,
+        out: MutableList<InnerTubeGenreCategory>,
+        seen: MutableSet<String>
+    ) {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("musicNavigationButtonRenderer")?.let { btn ->
+                    val title = joinRunsText(btn.optJSONObject("buttonText")?.optJSONArray("runs")).trim()
+                    val browse = btn.optJSONObject("clickCommand")?.optJSONObject("browseEndpoint")
+                    val browseId = browse?.optString("browseId", "").orEmpty().trim()
+                    val params = browse?.optString("params", "").orEmpty().trim()
+                    if (title.isNotBlank() && browseId.isNotBlank() && seen.add("${title.lowercase()}|$params")) {
+                        out.add(InnerTubeGenreCategory(title = title, browseId = browseId, params = params))
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key == "musicNavigationButtonRenderer") continue
+                    collectGenreButtons(node.opt(key), out, seen)
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                collectGenreButtons(node.opt(i), out, seen)
+            }
+        }
     }
 
     private suspend fun postMusicSearch(query: String, gl: String, filterParams: String, http: OkHttpClient): JSONObject? {
@@ -1163,6 +1445,7 @@ class YouTubeInnerTubeClient(
 
         private const val YT_MUSIC_HOME_URL = "https://music.youtube.com/"
         private const val YT_MUSIC_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+        private const val YT_MUSIC_BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
         private const val YT_MUSIC_NEXT_URL = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
         private const val YT_VISITOR_ID_URL = "https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
         private const val YT_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"

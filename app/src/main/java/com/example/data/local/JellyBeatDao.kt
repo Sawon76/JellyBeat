@@ -28,8 +28,20 @@ interface ShadeDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     suspend fun getPlaylistsSnapshot(): List<PlaylistEntity>
 
-    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY addedAt DESC")
+    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC, addedAt DESC")
     suspend fun getPlaylistTracksSnapshot(playlistId: Long): List<PlaylistTrackEntity>
+
+    @Query("SELECT * FROM playlists WHERE syncId = :syncId LIMIT 1")
+    suspend fun getPlaylistBySyncId(syncId: String): PlaylistEntity?
+
+    @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
+    suspend fun getPlaylistById(playlistId: Long): PlaylistEntity?
+
+    @Query("UPDATE playlists SET name = :name, description = :description, updatedAt = :updatedAt WHERE id = :playlistId")
+    suspend fun updatePlaylistMeta(playlistId: Long, name: String, description: String, updatedAt: Long)
+
+    @Query("UPDATE playlists SET updatedAt = :updatedAt WHERE id = :playlistId")
+    suspend fun touchPlaylistUpdatedAt(playlistId: Long, updatedAt: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylist(playlist: PlaylistEntity): Long
@@ -37,7 +49,7 @@ interface ShadeDao {
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     suspend fun deletePlaylist(playlistId: Long)
 
-    @Query("SELECT * FROM playlist_tracks ORDER BY addedAt DESC")
+    @Query("SELECT * FROM playlist_tracks ORDER BY position ASC, addedAt DESC")
     fun observeAllPlaylistTracks(): Flow<List<PlaylistTrackEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -139,4 +151,33 @@ interface ShadeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrackMetadataBatch(items: List<TrackMetadataEntity>)
+
+    // Sync Tombstones (keep deleted playlists/likes/etc. deleted across devices)
+    @Query("SELECT * FROM sync_tombstones")
+    suspend fun getAllTombstones(): List<SyncTombstoneEntity>
+
+    @Query("SELECT * FROM sync_tombstones WHERE entityType = :entityType")
+    suspend fun getTombstonesByType(entityType: String): List<SyncTombstoneEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTombstone(tombstone: SyncTombstoneEntity)
+
+    @Query("DELETE FROM sync_tombstones WHERE entityType = :entityType AND entityId = :entityId")
+    suspend fun deleteTombstone(entityType: String, entityId: String)
+
+    @Query("DELETE FROM sync_tombstones")
+    suspend fun clearAllTombstones()
+
+    // Account-scoped wipe helpers (sign-out / delete account — local_files & downloaded_tracks are NEVER cleared)
+    @Query("DELETE FROM liked_tracks")
+    suspend fun clearAllLikedTracks()
+
+    @Query("DELETE FROM playlist_tracks")
+    suspend fun clearAllPlaylistTracks()
+
+    @Query("DELETE FROM playlists")
+    suspend fun clearAllPlaylists()
+
+    @Query("DELETE FROM blocked_artists")
+    suspend fun clearAllBlockedArtists()
 }

@@ -9,6 +9,7 @@ import com.example.model.Track
 import com.example.model.TrackLanguage
 import com.example.model.TrackSource
 import java.io.File
+import java.util.UUID
 
 @Entity(tableName = "liked_tracks")
 data class LikedTrackEntity(
@@ -23,7 +24,8 @@ data class LikedTrackEntity(
     val genre: String,
     val codecBadge: String,
     val bitrateKbps: Int,
-    val likedAt: Long = System.currentTimeMillis()
+    val likedAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = likedAt
 )
 
 fun LikedTrackEntity.toTrack(): Track = Track(
@@ -59,7 +61,9 @@ data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val description: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val syncId: String = UUID.randomUUID().toString(),
+    val updatedAt: Long = createdAt
 )
 
 @Entity(tableName = "playlist_tracks", primaryKeys = ["playlistId", "trackId"])
@@ -76,7 +80,8 @@ data class PlaylistTrackEntity(
     val genre: String,
     val codecBadge: String,
     val bitrateKbps: Int,
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    val position: Int = 0
 )
 
 fun PlaylistTrackEntity.toTrack(): Track = Track(
@@ -203,6 +208,20 @@ fun DownloadedTrackEntity.toTrack(): Track {
         isExplicit = isExplicit,
         releaseYear = releaseYear
     )
+}
+
+@Entity(tableName = "sync_tombstones", primaryKeys = ["entityType", "entityId"])
+data class SyncTombstoneEntity(
+    val entityType: String,
+    val entityId: String,
+    val deletedAt: Long = System.currentTimeMillis()
+)
+
+object SyncTombstoneTypes {
+    const val PLAYLIST = "playlist"
+    const val LIKE = "like"
+    const val BLOCKED_ARTIST = "blocked_artist"
+    const val DISLIKED_TRACK = "disliked_track"
 }
 
 @Entity(tableName = "track_metadata")

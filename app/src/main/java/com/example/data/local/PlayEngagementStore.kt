@@ -8,7 +8,8 @@ import java.io.File
 enum class PlayOrigin {
     SEARCH,
     HOME,
-    QUEUE
+    QUEUE,
+    DISCOVER
 }
 
 data class PlayEngagementEvent(

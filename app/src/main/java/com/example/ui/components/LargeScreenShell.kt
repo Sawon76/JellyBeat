@@ -52,6 +52,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Eco
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
@@ -141,6 +143,7 @@ import kotlinx.coroutines.flow.StateFlow
  */
 enum class LargeScreenNavTab(val label: String) {
     HOME("Home"),
+    DISCOVER("Discover"),
     NOW_PLAYING("Now Playing"),
     YOUR_LIBRARY("Your Library")
 }
@@ -294,6 +297,7 @@ fun LargeScreenShell(
 
     val effectiveNavTab = remember(activeNavTab, currentRoute) {
         when (currentRoute) {
+            "discover" -> LargeScreenNavTab.DISCOVER
             "library" -> LargeScreenNavTab.YOUR_LIBRARY
             "home" -> if (activeNavTab == LargeScreenNavTab.NOW_PLAYING) {
                 LargeScreenNavTab.NOW_PLAYING
@@ -328,6 +332,9 @@ fun LargeScreenShell(
         when (tab) {
             LargeScreenNavTab.HOME -> {
                 onNavigate("home")
+            }
+            LargeScreenNavTab.DISCOVER -> {
+                onNavigate("discover")
             }
             LargeScreenNavTab.NOW_PLAYING -> {
                 if (currentRoute != "home") onNavigate("home")
@@ -1074,6 +1081,15 @@ private fun LeftForestSidebar(
                     onClick = { onSelectTab(LargeScreenNavTab.HOME) }
                 )
                 SidebarNavItem(
+                    icon = if (activeTab == LargeScreenNavTab.DISCOVER) Icons.Rounded.Explore else Icons.Outlined.Explore,
+                    label = LargeScreenNavTab.DISCOVER.label,
+                    selected = activeTab == LargeScreenNavTab.DISCOVER && currentRoute == "discover",
+                    collapsed = collapsed,
+                    palette = palette,
+                    testTag = "nav_discover",
+                    onClick = { onSelectTab(LargeScreenNavTab.DISCOVER) }
+                )
+                SidebarNavItem(
                     icon = Icons.Rounded.GraphicEq,
                     label = LargeScreenNavTab.NOW_PLAYING.label,
                     selected = activeTab == LargeScreenNavTab.NOW_PLAYING && currentRoute == "home",
@@ -1323,12 +1339,10 @@ private fun CenterHeroPlayerStage(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (!showLyrics) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .padding(horizontal = 12.dp, vertical = if (compactVertical) 6.dp else 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = if (showLyrics) Arrangement.SpaceBetween else Arrangement.Center
+                .padding(horizontal = 12.dp, vertical = if (compactVertical) 4.dp else 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Subtle Player | Lyrics pill switcher
+            // Subtle Player | Lyrics pill switcher (locked at top for both Player & Lyrics)
             Surface(
                 shape = CircleShape,
                 color = palette.glassSurface,
@@ -1374,161 +1388,176 @@ private fun CenterHeroPlayerStage(
                 }
             }
 
-            Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
+            Spacer(Modifier.height(if (compactVertical) 6.dp else 10.dp))
 
-            if (showLyrics) {
-                // Forest-glass synced lyrics stage
-                LargeScreenForestLyricsCard(
-                    track = track,
-                    lyricsState = lyricsState,
-                    positionMs = effectivePositionMs,
-                    lyricsOffsetMs = lyricsOffsetMs,
-                    isLiked = isLiked,
-                    palette = palette,
-                    onToggleLike = onToggleLike,
-                    onSeekTo = onSeekTo,
-                    onNudgeOffset = onNudgeLyricsOffset,
-                    onResetOffset = onResetLyricsOffset,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 560.dp)
-                        .weight(1f)
-                )
-                Spacer(Modifier.height(12.dp))
-            } else {
-                // 1. Large Rounded Album Art + Side Waveform Bars
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    if (showSideWaveforms) {
-                        SoftWaveformBars(
-                            isPlaying = playback.isPlaying && isCurrentTrackPlaying,
-                            accentColor = palette.sageAccent,
-                            mirrored = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .widthIn(min = 56.dp, max = 140.dp)
-                                .height(artSize * 0.36f)
-                                .padding(end = 18.dp)
-                        )
-                    }
-
-                    Box(
+            // Shared middle stage (weight(1f)) so the bottom controls stay in the EXACT same
+            // vertical position on both Player and Lyrics, while giving Lyrics maximum height.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                if (showLyrics) {
+                    // Forest-glass synced lyrics stage filling the entire middle area
+                    LargeScreenForestLyricsCard(
+                        track = track,
+                        lyricsState = lyricsState,
+                        positionMs = effectivePositionMs,
+                        lyricsOffsetMs = lyricsOffsetMs,
+                        isLiked = isLiked,
+                        palette = palette,
+                        onToggleLike = onToggleLike,
+                        onSeekTo = onSeekTo,
+                        onNudgeOffset = onNudgeLyricsOffset,
+                        onResetOffset = onResetLyricsOffset,
                         modifier = Modifier
-                            .size(artSize)
-                            .shadow(
-                                elevation = 24.dp,
-                                shape = SquircleShape(26.dp),
-                                ambientColor = palette.shadowColor,
-                                spotColor = palette.shadowColor
-                            )
-                            .clip(SquircleShape(26.dp))
-                            .background(palette.glassSurfaceElevated)
-                            .border(1.dp, palette.glassBorder, SquircleShape(26.dp))
-                    ) {
-                        if (track != null) {
-                            ShadeArtwork(
-                                url = track.artworkUrl,
-                                title = track.title,
-                                size = artSize,
-                                cornerRadius = 26.dp,
-                                source = track.source
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.radialGradient(
-                                            listOf(palette.sageAccentSoft, palette.glassSurface)
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = palette.sageAccent,
-                                    modifier = Modifier.size(artSize * 0.32f)
-                                )
-                            }
-                        }
-                    }
-
-                    if (showSideWaveforms) {
-                        SoftWaveformBars(
-                            isPlaying = playback.isPlaying && isCurrentTrackPlaying,
-                            accentColor = palette.sageAccent,
-                            mirrored = false,
-                            modifier = Modifier
-                                .weight(1f)
-                                .widthIn(min = 56.dp, max = 140.dp)
-                                .height(artSize * 0.36f)
-                                .padding(start = 18.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(if (compactVertical) 12.dp else 18.dp))
-
-                // 2. Song Title (Serif) + Heart Icon + Light-Green Artist Name
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.widthIn(max = 520.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = track?.title ?: "Nothing playing",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = if (compactVertical) 24.sp else 28.sp,
-                                letterSpacing = 0.2.sp
-                            ),
-                            color = palette.titleText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (track != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .spatialFocusRing(CircleShape)
-                                    .clickable(onClick = onToggleLike),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = if (isLiked) "Unlike" else "Like",
-                                    tint = if (isLiked) palette.sageAccent else palette.secondaryText,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = track?.artist ?: "Pick a track to start listening",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Normal,
-                            letterSpacing = 0.2.sp
-                        ),
-                        color = palette.artistGreen,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                            .fillMaxSize()
+                            .widthIn(max = 580.dp)
                     )
-                }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        // 1. Large Rounded Album Art + Side Waveform Bars
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (showSideWaveforms) {
+                                SoftWaveformBars(
+                                    isPlaying = playback.isPlaying && isCurrentTrackPlaying,
+                                    accentColor = palette.sageAccent,
+                                    mirrored = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .widthIn(min = 56.dp, max = 140.dp)
+                                        .height(artSize * 0.36f)
+                                        .padding(end = 18.dp)
+                                )
+                            }
 
-                Spacer(Modifier.height(if (compactVertical) 10.dp else 16.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(artSize)
+                                    .shadow(
+                                        elevation = 24.dp,
+                                        shape = SquircleShape(26.dp),
+                                        ambientColor = palette.shadowColor,
+                                        spotColor = palette.shadowColor
+                                    )
+                                    .clip(SquircleShape(26.dp))
+                                    .background(palette.glassSurfaceElevated)
+                                    .border(1.dp, palette.glassBorder, SquircleShape(26.dp))
+                            ) {
+                                if (track != null) {
+                                    ShadeArtwork(
+                                        url = track.artworkUrl,
+                                        title = track.title,
+                                        size = artSize,
+                                        cornerRadius = 26.dp,
+                                        source = track.source
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.radialGradient(
+                                                    listOf(palette.sageAccentSoft, palette.glassSurface)
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MusicNote,
+                                            contentDescription = null,
+                                            tint = palette.sageAccent,
+                                            modifier = Modifier.size(artSize * 0.32f)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (showSideWaveforms) {
+                                SoftWaveformBars(
+                                    isPlaying = playback.isPlaying && isCurrentTrackPlaying,
+                                    accentColor = palette.sageAccent,
+                                    mirrored = false,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .widthIn(min = 56.dp, max = 140.dp)
+                                        .height(artSize * 0.36f)
+                                        .padding(start = 18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(if (compactVertical) 12.dp else 16.dp))
+
+                        // 2. Song Title (Serif) + Heart Icon + Light-Green Artist Name
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.widthIn(max = 520.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = track?.title ?: "Nothing playing",
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = if (compactVertical) 24.sp else 28.sp,
+                                        letterSpacing = 0.2.sp
+                                    ),
+                                    color = palette.titleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (track != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .spatialFocusRing(CircleShape)
+                                            .clickable(onClick = onToggleLike),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                            contentDescription = if (isLiked) "Unlike" else "Like",
+                                            tint = if (isLiked) palette.sageAccent else palette.secondaryText,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = track?.artist ?: "Pick a track to start listening",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = palette.artistGreen,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
+
+            Spacer(Modifier.height(if (compactVertical) 6.dp else 10.dp))
 
             // 3. Progress Bar with Times
             Row(
@@ -1619,7 +1648,7 @@ private fun CenterHeroPlayerStage(
                 )
             }
 
-            Spacer(Modifier.height(if (compactVertical) 12.dp else 18.dp))
+            Spacer(Modifier.height(if (compactVertical) 4.dp else 6.dp))
 
             // 4. Playback Controls
             Row(
@@ -1689,7 +1718,7 @@ private fun CenterHeroPlayerStage(
                 )
             }
 
-            Spacer(Modifier.height(if (compactVertical) 12.dp else 20.dp))
+            Spacer(Modifier.height(if (compactVertical) 4.dp else 6.dp))
 
             // 5. Volume Slider + Equalizer Button
             Row(

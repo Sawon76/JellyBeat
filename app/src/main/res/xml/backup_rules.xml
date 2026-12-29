@@ -2,6 +2,7 @@
 <full-backup-content>
     <include domain="database" path="." />
     <include domain="sharedpref" path="." />
+    <exclude domain="sharedpref" path="jellybeat_install_id.xml" />
     <include domain="file" path="datastore" />
     <include domain="file" path="offline_downloads" />
 </full-backup-content>

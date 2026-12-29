@@ -531,7 +531,8 @@ fun ShadeArtwork(
 fun PlaylistCoverBanner(
     tracks: List<Track>,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp
+    cornerRadius: Dp = 16.dp,
+    emptyIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.AutoMirrored.Rounded.PlaylistPlay
 ) {
     val tokens = LocalShadeTokens.current
     val shape = SquircleShape(cornerRadius)
@@ -550,7 +551,7 @@ fun PlaylistCoverBanner(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        imageVector = emptyIcon,
                         contentDescription = null,
                         tint = tokens.accent,
                         modifier = Modifier.size(44.dp)
@@ -784,14 +785,16 @@ fun TrackListRow(
     trailingExtra: (@Composable RowScope.() -> Unit)? = null
 ) {
     val tokens = LocalShadeTokens.current
+    val isUnavailable = track.unavailableOnDevice
     val containerColor = if (isCurrent) tokens.accentTintSoft else Color.Transparent
+    val contentAlpha = if (isUnavailable) 0.52f else 1f
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(SquircleShape(12.dp))
             .background(containerColor)
-            .clickable(onClick = onClick)
+            .clickable(enabled = !isUnavailable, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -822,7 +825,7 @@ fun TrackListRow(
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall,
-                color = if (isCurrent) tokens.accent else tokens.fgPrimary,
+                color = (if (isCurrent) tokens.accent else tokens.fgPrimary).copy(alpha = contentAlpha),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -831,7 +834,19 @@ fun TrackListRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (downloadProgress != null) {
+                if (isUnavailable) {
+                    Surface(
+                        shape = SquircleShape(4.dp),
+                        color = tokens.bgElevated
+                    ) {
+                        Text(
+                            text = "Not on this device",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.fgTertiary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (downloadProgress != null) {
                     CircularProgressIndicator(
                         progress = { downloadProgress.coerceIn(0.05f, 1f) },
                         color = tokens.accent,
@@ -1143,6 +1158,7 @@ fun TrackOptionsSheet(
     isPinnedInSmartDownloads: Boolean = false,
     onTogglePinSmart: (() -> Unit)? = null,
     onExcludeSmart: (() -> Unit)? = null,
+    onNotInterested: (() -> Unit)? = null,
     currentLanguage: TrackLanguage = track.language,
     onReportWrongLanguage: ((TrackLanguage) -> Unit)? = null
 ) {
@@ -1320,6 +1336,14 @@ fun TrackOptionsSheet(
                         label = "Not interested (Smart Downloads)",
                         tint = secondaryColor,
                         onClick = { excludeSmart(); onDismiss() }
+                    )
+                }
+                onNotInterested?.let { markNotInterested ->
+                    SheetActionItem(
+                        icon = Icons.Rounded.ThumbDown,
+                        label = "Not interested",
+                        tint = secondaryColor,
+                        onClick = { markNotInterested(); onDismiss() }
                     )
                 }
             }

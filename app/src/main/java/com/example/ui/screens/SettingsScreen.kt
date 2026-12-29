@@ -1,10 +1,14 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import com.example.cloud.CloudSyncUiState
+import com.example.cloud.SignOutResult
+import com.example.ui.components.CloudAccountSection
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -191,6 +195,12 @@ fun SettingsScreen(
     onOpenEqualizer: () -> Unit,
     onOpenStats: () -> Unit,
     onDownloadAndInstallUpdate: () -> Unit,
+    cloudSyncState: CloudSyncUiState = CloudSyncUiState(),
+    onSignInWithGoogle: (Activity) -> Unit = {},
+    onSyncCloudNow: () -> Unit = {},
+    onSignOutCloud: (Boolean, (SignOutResult) -> Unit) -> Unit = { _, cb -> cb(SignOutResult.SignedOut) },
+    onDeleteCloudAccount: (Activity) -> Unit = {},
+    onDismissCloudSyncMessage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
@@ -258,6 +268,12 @@ fun SettingsScreen(
         return queryTokens.all { token -> haystack.contains(token) }
     }
 
+    val matchAccountSync = matchesSetting(
+        "account", "cloud", "sync", "google", "sign in", "backup", "back up", "sign out",
+        "delete account", "playlists", "stats",
+        cloudSyncState.account?.email.orEmpty(),
+        cloudSyncState.account?.displayName.orEmpty()
+    )
     val matchEqualizer = matchesSetting(
         "equalizer", "eq", "bass", "treble", "sound", "bands", "audio preset", settings.eqPreset.label
     )
@@ -407,6 +423,25 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 128.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Optional Google Sign-In & Cloud Sync Card
+                if (matchAccountSync) {
+                    item(key = "cloud_account_sync") {
+                        CloudAccountSection(
+                            state = cloudSyncState,
+                            glassFill = glassFill,
+                            innerGlassFill = innerGlassFill,
+                            glassBorder = glassBorder,
+                            dividerColor = dividerColor,
+                            onSignInWithGoogle = onSignInWithGoogle,
+                            onSyncNow = onSyncCloudNow,
+                            onSignOut = onSignOutCloud,
+                            onDeleteAccount = onDeleteCloudAccount,
+                            onDismissMessage = onDismissCloudSyncMessage,
+                            forceExpanded = isSearching
+                        )
+                    }
+                }
+
                 // Quick-Access Translucent Accent-Glass Pills: Equalizer & Stats
                 if (matchEqualizer || matchStats) {
                     item(key = "quick_pills") {

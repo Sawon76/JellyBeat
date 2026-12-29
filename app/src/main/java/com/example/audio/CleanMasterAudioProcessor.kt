@@ -30,9 +30,6 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
     private var normalizationGainDb: Float = 0f
 
     @Volatile
-    private var eqHeadroomDb: Float = 0f
-
-    @Volatile
     private var targetLinearGain: Float = BASE_HEADROOM_GAIN
 
     @Volatile
@@ -85,18 +82,8 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
         liveMeter = null
     }
 
-    /**
-     * Sets additional pre-EQ headroom (in dB) when Android's Equalizer / BassBoost is enabled
-     * so boosted frequency bands have genuine digital headroom before entering the HAL effect chain.
-     */
-    fun setEqHeadroomDb(headroomDb: Float) {
-        eqHeadroomDb = headroomDb.coerceIn(0f, MAX_EQ_HEADROOM_DB)
-        requestedRampMs = 30L
-        recomputeTargetGain()
-    }
-
     private fun recomputeTargetGain() {
-        val totalDb = normalizationGainDb - BASE_HEADROOM_DB - eqHeadroomDb
+        val totalDb = normalizationGainDb - BASE_HEADROOM_DB
         targetLinearGain = 10.0.pow(totalDb / 20.0).toFloat().coerceIn(MIN_LINEAR_GAIN, MAX_LINEAR_GAIN)
     }
 

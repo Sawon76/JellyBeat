@@ -4,8 +4,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
@@ -40,6 +38,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.local.OfflineStoragePaths
+import com.example.data.local.PreferencesRepository
 import com.example.data.local.ShadeDatabase
 import com.example.data.remote.ResolvedAudioStream
 import com.example.data.remote.SkipSegment
@@ -60,6 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -581,7 +581,8 @@ class ShadeAudioEngine private constructor(
 
     @OptIn(UnstableApi::class)
     private fun createSafeRenderersFactory(
-        masterProcessor: CleanMasterAudioProcessor
+        masterProcessor: CleanMasterAudioProcessor,
+        eqProcessor: EqualizerAudioProcessor
     ): DefaultRenderersFactory {
         val defaultAudioTrackProvider = DefaultAudioTrackProvider()
         val safeAudioTrackProvider = DefaultAudioSink.AudioTrackProvider { config, attrs, audioSessionId ->
@@ -604,10 +605,10 @@ class ShadeAudioEngine private constructor(
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    // Standard 16-bit PCM avoids OEM HAL float-output crackling & AudioEffect incompatibility
+                    // Keep float output & audio offload disabled so our PCM EqualizerAudioProcessor always runs
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(masterProcessor))
+                    .setAudioProcessors(arrayOf(masterProcessor, eqProcessor))
                     .setAudioTrackBufferSizeProvider(bufferSizeProvider)
                     .setAudioTrackProvider(safeAudioTrackProvider)
                     .build()
@@ -639,9 +640,10 @@ class ShadeAudioEngine private constructor(
     @OptIn(UnstableApi::class)
     private fun createDeckPlayer(
         httpFactory: DefaultHttpDataSource.Factory,
-        masterProcessor: CleanMasterAudioProcessor
+        masterProcessor: CleanMasterAudioProcessor,
+        eqProcessor: EqualizerAudioProcessor
     ): ExoPlayer {
-        return ExoPlayer.Builder(appContext, createSafeRenderersFactory(masterProcessor))
+        return ExoPlayer.Builder(appContext, createSafeRenderersFactory(masterProcessor, eqProcessor))
             .setMediaSourceFactory(DefaultMediaSourceFactory(createDeckDataSourceFactory(httpFactory)))
             .setLoadControl(createLoadControl())
             // Focus & BECOMING_NOISY are managed centrally by ShadeAudioEngine's AudioFocusStateMachine
@@ -658,13 +660,17 @@ class ShadeAudioEngine private constructor(
             }
     }
 
-    // Dual-Deck A/B Architecture with independent real-time loudness & soft-limiting processors
+    // Dual-Deck A/B Architecture with independent loudness & 5-band parametric EQ processors
     @OptIn(UnstableApi::class)
     private val masterProcessorA = CleanMasterAudioProcessor()
     @OptIn(UnstableApi::class)
     private val masterProcessorB = CleanMasterAudioProcessor()
-    private val playerA: ExoPlayer = createDeckPlayer(httpFactoryA, masterProcessorA)
-    private val playerB: ExoPlayer = createDeckPlayer(httpFactoryB, masterProcessorB)
+    @OptIn(UnstableApi::class)
+    private val eqProcessorA = EqualizerAudioProcessor()
+    @OptIn(UnstableApi::class)
+    private val eqProcessorB = EqualizerAudioProcessor()
+    private val playerA: ExoPlayer = createDeckPlayer(httpFactoryA, masterProcessorA, eqProcessorA)
+    private val playerB: ExoPlayer = createDeckPlayer(httpFactoryB, masterProcessorB, eqProcessorB)
     private var activeDeck: Int = 0
 
     @OptIn(UnstableApi::class)
@@ -916,12 +922,6 @@ class ShadeAudioEngine private constructor(
     private var duckJob: Job? = null
     private var crossfadeJob: Job? = null
 
-    private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
-    private var attachedEffectSessionId: Int = C.AUDIO_SESSION_ID_UNSET
-    private var lastEqEnabled: Boolean = false
-    private var lastEqBandsMb: List<Int> = listOf(0, 0, 0, 0, 0)
-    private var lastBassStrength: Int = 0
     private var sleepTimerJob: Job? = null
     @Volatile
     private var smartSleepEndElapsedMs: Long = 0L
@@ -1099,11 +1099,27 @@ class ShadeAudioEngine private constructor(
     }
 
     init {
+        restoreSavedEqBeforeFirstPlayback()
         initAudioCacheAsync()
         attachDeckListener(deckIndex = 0, player = playerA)
         attachDeckListener(deckIndex = 1, player = playerB)
         restoreLastPlaybackAsync()
         startPositionTicker()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun restoreSavedEqBeforeFirstPlayback() {
+        runCatching {
+            val saved = kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                kotlinx.coroutines.withTimeoutOrNull(350L) {
+                    PreferencesRepository(appContext).settings.first()
+                }
+            }
+            if (saved != null) {
+                eqProcessorA.updateSettingsMb(saved.eqEnabled, saved.eqBandGainsMb, saved.extraBassPercent)
+                eqProcessorB.updateSettingsMb(saved.eqEnabled, saved.eqBandGainsMb, saved.extraBassPercent)
+            }
+        }
     }
 
     private fun restoreLastPlaybackAsync() {
@@ -1293,7 +1309,6 @@ class ShadeAudioEngine private constructor(
                             _positionMs.value = targetPos
                         }
                     }
-                    attachAudioEffectsIfNeeded()
                     scheduleNextTrackPreload()
                 } else if (playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
                     startBufferingWatchdog(deckIndex, player)
@@ -1339,32 +1354,7 @@ class ShadeAudioEngine private constructor(
                 }
                 failOverActiveTrack()
             }
-
-            @OptIn(UnstableApi::class)
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (deckIndex != activeDeck) return
-                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
-                    rebindAudioEffects(audioSessionId)
-                }
-            }
         })
-    }
-
-    /**
-     * Computes pre-EQ digital headroom in dB and applies it inside [CleanMasterAudioProcessor]
-     * BEFORE PCM reaches AudioTrack and Android's Equalizer/BassBoost HAL effects.
-     */
-    @OptIn(UnstableApi::class)
-    private fun updatePreEqHeadroom() {
-        val headroomDb = if (lastEqEnabled) {
-            val maxBandDb = (lastEqBandsMb.maxOrNull() ?: 0).coerceIn(0, 600) / 100f
-            val bassDb = (lastBassStrength.coerceIn(0, 1000) / 1000f) * 2.5f
-            (maxBandDb * 0.75f) + (bassDb * 0.6f)
-        } else {
-            0f
-        }
-        masterProcessorA.setEqHeadroomDb(headroomDb)
-        masterProcessorB.setEqHeadroomDb(headroomDb)
     }
 
     private fun effectiveTargetVolume(): Float {
@@ -1775,7 +1765,6 @@ class ShadeAudioEngine private constructor(
         // Notify MediaSessionService to point lock-screen & notification controls at the newly active deck
         onActiveSessionPlayerChanged?.invoke(mediaSessionPlayer)
         onTrackStartedListener?.invoke(updatedTrack)
-        attachAudioEffectsIfNeeded()
         syncLoudnessLookAhead()
         persistLastPlaybackAsync(force = true)
 
@@ -1811,116 +1800,14 @@ class ShadeAudioEngine private constructor(
         }
     }
 
+    /**
+     * Atomically updates the software 5-band parametric EQ on both ExoPlayer decks.
+     * No HAL effects, no player recreation, zero audio-thread locks or allocations.
+     */
     @OptIn(UnstableApi::class)
-    private fun attachAudioEffectsIfNeeded() {
-        val sessionId = activePlayer.audioSessionId
-        if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
-            rebindAudioEffects(sessionId)
-        }
-    }
-
-    private fun rebindAudioEffects(sessionId: Int) {
-        // When EQ is off, keep the audio pipeline 100% pure & effect-free (zero HAL hiss/crackle/cancellation)
-        if (!lastEqEnabled) {
-            releaseEffects()
-            attachedEffectSessionId = sessionId
-            if (!isPauseFading && !isCrossfading && fadeJob?.isActive != true) {
-                activePlayer.volume = effectiveTargetVolume()
-            }
-            return
-        }
-
-        // Avoid tearing down & recreating Equalizer on the same session (prevents clicks/pops)
-        if (attachedEffectSessionId == sessionId && equalizer != null) {
-            applyEqualizer(lastEqEnabled, lastEqBandsMb, lastBassStrength)
-            return
-        }
-
-        releaseEffects()
-        attachedEffectSessionId = sessionId
-        attachEqAndBassEffects(sessionId)
-        applyEqualizer(lastEqEnabled, lastEqBandsMb, lastBassStrength)
-    }
-
-    private fun attachEqAndBassEffects(sessionId: Int) {
-        runCatching {
-            val eq = Equalizer(0, sessionId)
-            val bands = eq.numberOfBands.toInt().coerceAtLeast(1)
-            val labels = (0 until minOf(5, bands)).map { band ->
-                val hz = eq.getCenterFreq(band.toShort()) / 1000
-                if (hz >= 1000) String.format("%.1f kHz", hz / 1000f) else "$hz Hz"
-            }
-            if (labels.size == 5) {
-                _state.update { it.copy(eqBandLabels = labels) }
-            }
-            equalizer = eq
-            if (lastBassStrength > 0) {
-                bassBoost = BassBoost(0, sessionId)
-            }
-        }
-    }
-
-    fun applyEqualizer(enabled: Boolean, gainsMb: List<Int>, bassStrength: Int) {
-        lastEqEnabled = enabled
-        lastEqBandsMb = gainsMb
-        lastBassStrength = bassStrength
-        updatePreEqHeadroom()
-
-        if (!enabled) {
-            // Release Equalizer & BassBoost completely when turned off so the audio path stays pure
-            runCatching { equalizer?.release() }
-            runCatching { bassBoost?.release() }
-            equalizer = null
-            bassBoost = null
-            if (!isPauseFading && !isCrossfading && fadeJob?.isActive != true) {
-                activePlayer.volume = effectiveTargetVolume()
-            }
-            return
-        }
-
-        val sessionId = activePlayer.audioSessionId.takeIf { it > 0 } ?: attachedEffectSessionId
-        if (equalizer == null && sessionId > 0) {
-            attachedEffectSessionId = sessionId
-            attachEqAndBassEffects(sessionId)
-        }
-
-        // Only instantiate BassBoost if user actually dialed bass > 0 (avoids unnecessary HAL effect stacking)
-        if (bassStrength <= 0 && bassBoost != null) {
-            runCatching { bassBoost?.release() }
-            bassBoost = null
-        } else if (bassStrength > 0 && bassBoost == null && sessionId > 0) {
-            runCatching { bassBoost = BassBoost(0, sessionId) }
-        }
-
-        if (!isPauseFading && !isCrossfading && fadeJob?.isActive != true) {
-            activePlayer.volume = effectiveTargetVolume()
-        }
-
-        runCatching {
-            equalizer?.let { eq ->
-                val range = eq.bandLevelRange
-                val minLevel = range[0].toInt()
-                val maxLevel = range[1].toInt()
-                val bandCount = eq.numberOfBands.toInt()
-                val safeMax = minOf(maxLevel, 600)
-                for (i in 0 until minOf(bandCount, gainsMb.size)) {
-                    val clamped = gainsMb[i].coerceIn(minLevel, safeMax).toShort()
-                    eq.setBandLevel(i.toShort(), clamped)
-                }
-                if (!eq.enabled) {
-                    eq.enabled = true
-                }
-            }
-            bassBoost?.let { bass ->
-                if (bass.strengthSupported) {
-                    val safeStrength = (bassStrength.coerceIn(0, 1000) * 0.5f).toInt().coerceIn(0, 500)
-                    bass.setStrength(safeStrength.toShort())
-                }
-                if (!bass.enabled) {
-                    bass.enabled = true
-                }
-            }
-        }
+    fun applyEqualizer(enabled: Boolean, gainsMb: List<Int>, extraBassPercent: Int = 0) {
+        eqProcessorA.updateSettingsMb(enabled, gainsMb, extraBassPercent)
+        eqProcessorB.updateSettingsMb(enabled, gainsMb, extraBassPercent)
     }
 
     /**
@@ -3570,14 +3457,6 @@ class ShadeAudioEngine private constructor(
         _state.update { it.copy(errorMessage = null) }
     }
 
-    private fun releaseEffects() {
-        runCatching { equalizer?.release() }
-        runCatching { bassBoost?.release() }
-        equalizer = null
-        bassBoost = null
-        attachedEffectSessionId = C.AUDIO_SESSION_ID_UNSET
-    }
-
     @OptIn(UnstableApi::class)
     fun release() {
         val current = _state.value
@@ -3613,7 +3492,6 @@ class ShadeAudioEngine private constructor(
         abandonAudioFocus()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
-        releaseEffects()
         loudnessService.release()
         playerA.release()
         playerB.release()

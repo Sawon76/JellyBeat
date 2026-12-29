@@ -109,6 +109,8 @@ import com.example.model.Track
 import com.example.ui.components.ExpressiveTopHeaderBar
 import com.example.ui.components.LiquidGlassFrostedSheet
 import com.example.ui.components.LocalLargeScreenForestPalette
+import com.example.ui.components.MUSIC_CARD_GAP
+import com.example.ui.components.MusicCard
 import com.example.ui.components.PlaylistCoverBanner
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.components.SmartPlaylistCreatorSheet
@@ -116,6 +118,8 @@ import com.example.ui.components.ShareJellyBeatPlaylistSheet
 import com.example.ui.components.SmartPlaylistShareCardDialog
 import com.example.ui.components.TrackListRow
 import com.example.ui.theme.LocalShadeTokens
+
+private const val FAVORITES_PLAYLIST_ID = -1001L
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -182,7 +186,7 @@ fun LibraryScreen(
 ) {
     val tokens = LocalShadeTokens.current
     val forestPalette = LocalLargeScreenForestPalette.current
-    val safeTab = selectedTab.coerceIn(0, 3)
+    val safeTab = selectedTab.coerceIn(0, 2)
     var showCreateDialog by remember { mutableStateOf(false) }
     LaunchedEffect(openCreatePlaylistNonce) {
         if (openCreatePlaylistNonce > 0) {
@@ -198,6 +202,15 @@ fun LibraryScreen(
     var sortByName by rememberSaveable { mutableStateOf(false) }
     var sortAscending by rememberSaveable { mutableStateOf(false) }
 
+    val favoritesPlaylist = remember {
+        PlaylistEntity(
+            id = FAVORITES_PLAYLIST_ID,
+            name = "Favorites",
+            description = "Your favorite songs",
+            createdAt = Long.MAX_VALUE
+        )
+    }
+
     val sortedPlaylists = remember(playlists, sortByName, sortAscending) {
         val base = if (sortByName) {
             playlists.sortedBy { it.name.lowercase() }
@@ -205,6 +218,10 @@ fun LibraryScreen(
             playlists.sortedBy { it.createdAt }
         }
         if (sortAscending) base else base.reversed()
+    }
+
+    val displayPlaylists = remember(favoritesPlaylist, sortedPlaylists) {
+        listOf(favoritesPlaylist) + sortedPlaylists
     }
 
     val smartDownloadsPlaylist = remember(playlists) {
@@ -266,7 +283,7 @@ fun LibraryScreen(
                 )
             }
 
-            // Persistent Navigation Pills: 4-column single row on wide tablets, 2x2 grid on phones
+            // Persistent Navigation Pills: 3-column single row on wide tablets, 1 + 2 rows on phones
             if (isWideTablet) {
                 Row(
                     modifier = Modifier
@@ -277,29 +294,21 @@ fun LibraryScreen(
                     LibraryShortcutPill(
                         icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
                         label = "Playlists",
-                        count = playlists.size,
+                        count = displayPlaylists.size,
                         isSelected = safeTab == 0,
                         onClick = { onSelectTab(0) },
                         modifier = Modifier.weight(1f).testTag("library_tab_0")
                     )
                     LibraryShortcutPill(
-                        icon = Icons.Rounded.Favorite,
-                        label = "Favorites",
-                        count = likedTracks.size,
-                        isSelected = safeTab == 1,
-                        onClick = { onSelectTab(1) },
-                        modifier = Modifier.weight(1f).testTag("library_tab_1")
-                    )
-                    LibraryShortcutPill(
                         icon = Icons.Rounded.AutoAwesome,
                         label = "Smart Download",
                         count = if (smartDownloadsEnabled) smartDownloadTracks.size else 0,
-                        isSelected = safeTab == 3,
+                        isSelected = safeTab == 1,
                         onClick = {
                             if (!smartDownloadsEnabled) {
                                 showSmartDownloadSetupDialog = true
                             } else {
-                                onSelectTab(3)
+                                onSelectTab(1)
                             }
                         },
                         modifier = Modifier.weight(1f).testTag("library_smart_download_pill")
@@ -320,31 +329,16 @@ fun LibraryScreen(
                         .padding(start = sidePad, end = sidePad, top = 4.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        LibraryShortcutPill(
-                            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                            label = "Playlists",
-                            count = playlists.size,
-                            isSelected = safeTab == 0,
-                            onClick = { onSelectTab(0) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("library_tab_0")
-                        )
-                        LibraryShortcutPill(
-                            icon = Icons.Rounded.Favorite,
-                            label = "Favorites",
-                            count = likedTracks.size,
-                            isSelected = safeTab == 1,
-                            onClick = { onSelectTab(1) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("library_tab_1")
-                        )
-                    }
+                    LibraryShortcutPill(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        label = "Playlists",
+                        count = displayPlaylists.size,
+                        isSelected = safeTab == 0,
+                        onClick = { onSelectTab(0) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("library_tab_0")
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -353,12 +347,12 @@ fun LibraryScreen(
                             icon = Icons.Rounded.AutoAwesome,
                             label = "Smart Download",
                             count = if (smartDownloadsEnabled) smartDownloadTracks.size else 0,
-                            isSelected = safeTab == 3,
+                            isSelected = safeTab == 1,
                             onClick = {
                                 if (!smartDownloadsEnabled) {
                                     showSmartDownloadSetupDialog = true
                                 } else {
-                                    onSelectTab(3)
+                                    onSelectTab(1)
                                 }
                             },
                             modifier = Modifier
@@ -540,159 +534,50 @@ fun LibraryScreen(
                             }
                         }
 
-                        if (sortedPlaylists.isEmpty()) {
-                            item {
-                                EmptyLibraryCard(
-                                    icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                    title = "Your playlists will show up here",
-                                    body = "Tap the + button below to create a playlist and organize your favorite songs."
-                                )
-                            }
-                        } else {
-                            val rows = sortedPlaylists.chunked(playlistColumns)
-                            items(rows, key = { row -> "pl_row_${playlistColumns}_${row.first().id}" }) { rowPlaylists ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    rowPlaylists.forEach { pl ->
-                                        val tracks = playlistTracks[pl.id].orEmpty()
-                                        val isPlaylistCurrent = tracks.any { it.id == playback.currentTrack?.id }
-                                        val isPlaylistPlaying = isPlaylistCurrent && playback.isPlaying
-                                        LibraryPlaylistCard(
-                                            playlist = pl,
-                                            tracks = tracks,
-                                            isPlaying = isPlaylistPlaying,
-                                            isSmart = pl.id in smartPlaylistConfigs,
-                                            onOpen = { openedPlaylistId = pl.id },
-                                            onPlay = {
+                        val rows = displayPlaylists.chunked(playlistColumns)
+                        items(rows, key = { row -> "pl_row_${playlistColumns}_${row.first().id}" }) { rowPlaylists ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
+                            ) {
+                                rowPlaylists.forEach { pl ->
+                                    val isFavorites = pl.id == FAVORITES_PLAYLIST_ID
+                                    val tracks = if (isFavorites) likedTracks else playlistTracks[pl.id].orEmpty()
+                                    val isPlaylistCurrent = tracks.any { it.id == playback.currentTrack?.id }
+                                    val isPlaylistPlaying = isPlaylistCurrent && playback.isPlaying
+                                    val collageUrls = tracks.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4)
+                                    val artUrl = collageUrls.firstOrNull().orEmpty()
+                                    MusicCard(
+                                        title = pl.name,
+                                        subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
+                                        artworkUrl = artUrl,
+                                        collageArtworkUrls = collageUrls,
+                                        isPlaying = isPlaylistPlaying,
+                                        onClick = { openedPlaylistId = pl.id },
+                                        onPlayClick = if (tracks.isNotEmpty()) {
+                                            {
                                                 if (isPlaylistCurrent) {
                                                     onTogglePlayPause()
-                                                } else if (tracks.isNotEmpty()) {
+                                                } else {
                                                     onPlayCollectionTrack(tracks.first(), tracks)
                                                 }
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    repeat(playlistColumns - rowPlaylists.size) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // FAVORITES
-                    1 -> {
-                        item {
-                            Text(
-                                text = "Favorites",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                color = tokens.fgPrimary
-                            )
-                        }
-                        if (likedTracks.isEmpty()) {
-                            item {
-                                EmptyLibraryCard(
-                                    icon = Icons.Rounded.Favorite,
-                                    title = "No Favorite Songs Yet",
-                                    body = "Tap the heart icon on any song or local track to build your personal favorites."
-                                )
-                            }
-                        } else {
-                            item {
-                                LibraryPlayControlsRow(
-                                    countLabel = "${likedTracks.size} favorite tracks",
-                                    onPlayAll = { onPlayCollectionTrack(likedTracks.first(), likedTracks) },
-                                    onShuffle = {
-                                        val sh = likedTracks.shuffled()
-                                        onPlayCollectionTrack(sh.first(), sh)
-                                    },
-                                    onDownloadAll = { onDownloadBatch(likedTracks, "favorites") }
-                                )
-                            }
-                            items(
-                                items = likedTracks,
-                                key = { it.id },
-                                contentType = { "track_row" }
-                            ) { track ->
-                                TrackListRow(
-                                    track = track,
-                                    isCurrent = playback.currentTrack?.id == track.id,
-                                    isPlaying = playback.isPlaying,
-                                    isLiked = true,
-                                    isDownloaded = track.id in downloadedTrackIds,
-                                    downloadProgress = activeDownloads[track.id]?.progress,
-                                    onClick = { onPlayCollectionTrack(track, likedTracks) },
-                                    onToggleLike = { onToggleLike(track) },
-                                    onMoreClick = { onTrackMore(track) }
-                                )
-                            }
-                        }
-                    }
-
-                    // LOCAL FILES
-                    2 -> {
-                        item {
-                            Text(
-                                text = "Local Files",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                color = tokens.fgPrimary
-                            )
-                        }
-                        if (localTracks.isEmpty()) {
-                            item {
-                                EmptyLibraryCard(
-                                    icon = Icons.Rounded.FolderOpen,
-                                    title = "Play Your Device Audio",
-                                    body = "Import MP3, FLAC, M4A, OGG, or WAV files securely via Android's document picker.",
-                                    actionLabel = "Select Audio Files",
-                                    onAction = { audioPickerLauncher.launch(arrayOf("audio/*")) }
-                                )
-                            }
-                        } else {
-                            item {
-                                LibraryPlayControlsRow(
-                                    countLabel = "${localTracks.size} local audio files",
-                                    onPlayAll = { onPlayTrack(localTracks.first(), localTracks) },
-                                    onShuffle = {
-                                        val sh = localTracks.shuffled()
-                                        onPlayTrack(sh.first(), sh)
-                                    }
-                                )
-                            }
-                            items(
-                                items = localTracks,
-                                key = { it.id },
-                                contentType = { "local_track_row" }
-                            ) { track ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TrackListRow(
-                                        track = track,
-                                        isCurrent = playback.currentTrack?.id == track.id,
-                                        isPlaying = playback.isPlaying,
-                                        isLiked = track.id in likedTrackIds,
-                                        onClick = { onPlayTrack(track, localTracks) },
-                                        onToggleLike = { onToggleLike(track) },
-                                        onMoreClick = { onTrackMore(track) },
-                                        modifier = Modifier.weight(1f)
+                                            }
+                                        } else null,
+                                        fallbackIcon = if (isFavorites) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("library_playlist_card_${pl.id}")
                                     )
-                                    IconButton(onClick = { onRemoveLocalFile(track.audioUrl) }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Remove local file",
-                                            tint = tokens.fgTertiary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                }
+                                repeat(playlistColumns - rowPlaylists.size) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
                     }
 
                     // SMART DOWNLOADS
-                    3 -> {
+                    1 -> {
                         item {
                             Text(
                                 text = "Smart Downloads",
@@ -753,6 +638,65 @@ fun LibraryScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = tokens.accent,
                                             modifier = Modifier.padding(start = 74.dp, bottom = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // LOCAL FILES
+                    2 -> {
+                        item {
+                            Text(
+                                text = "Local Files",
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = tokens.fgPrimary
+                            )
+                        }
+                        if (localTracks.isEmpty()) {
+                            item {
+                                EmptyLibraryCard(
+                                    icon = Icons.Rounded.FolderOpen,
+                                    title = "Play Your Device Audio",
+                                    body = "Import MP3, FLAC, M4A, OGG, or WAV files securely via Android's document picker.",
+                                    actionLabel = "Select Audio Files",
+                                    onAction = { audioPickerLauncher.launch(arrayOf("audio/*")) }
+                                )
+                            }
+                        } else {
+                            item {
+                                LibraryPlayControlsRow(
+                                    countLabel = "${localTracks.size} local audio files",
+                                    onPlayAll = { onPlayTrack(localTracks.first(), localTracks) },
+                                    onShuffle = {
+                                        val sh = localTracks.shuffled()
+                                        onPlayTrack(sh.first(), sh)
+                                    }
+                                )
+                            }
+                            items(
+                                items = localTracks,
+                                key = { it.id },
+                                contentType = { "local_track_row" }
+                            ) { track ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TrackListRow(
+                                        track = track,
+                                        isCurrent = playback.currentTrack?.id == track.id,
+                                        isPlaying = playback.isPlaying,
+                                        isLiked = track.id in likedTrackIds,
+                                        onClick = { onPlayTrack(track, localTracks) },
+                                        onToggleLike = { onToggleLike(track) },
+                                        onMoreClick = { onTrackMore(track) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { onRemoveLocalFile(track.audioUrl) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove local file",
+                                            tint = tokens.fgTertiary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -943,7 +887,7 @@ fun LibraryScreen(
                     onClick = {
                         onEnableSmartDownloads(selectedCount)
                         showSmartDownloadSetupDialog = false
-                        onSelectTab(3)
+                        onSelectTab(1)
                     },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
@@ -1017,13 +961,18 @@ fun LibraryScreen(
         )
     }
 
-    val openedPlaylist = playlists.firstOrNull { it.id == openedPlaylistId }
+    val isOpenedFavorites = openedPlaylistId == FAVORITES_PLAYLIST_ID
+    val openedPlaylist = if (isOpenedFavorites) {
+        favoritesPlaylist
+    } else {
+        playlists.firstOrNull { it.id == openedPlaylistId }
+    }
     if (openedPlaylist != null) {
-        val tracks = playlistTracks[openedPlaylist.id].orEmpty()
+        val tracks = if (isOpenedFavorites) likedTracks else playlistTracks[openedPlaylist.id].orEmpty()
         val allDownloaded = tracks.isNotEmpty() && tracks.all { it.id in downloadedTrackIds }
         val isPlaylistCurrent = tracks.any { it.id == playback.currentTrack?.id }
         val isPlaylistPlaying = isPlaylistCurrent && playback.isPlaying
-        val smartCfg = smartPlaylistConfigs[openedPlaylist.id]
+        val smartCfg = if (isOpenedFavorites) null else smartPlaylistConfigs[openedPlaylist.id]
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val screenWidthDp = LocalConfiguration.current.screenWidthDp
         val isTabletSheet = screenWidthDp >= 600
@@ -1063,7 +1012,8 @@ fun LibraryScreen(
                         modifier = Modifier
                             .size(if (forestPalette != null) 78.dp else 72.dp)
                             .border(1.dp, popupActionBorder, SquircleShape(18.dp)),
-                        cornerRadius = 18.dp
+                        cornerRadius = 18.dp,
+                        emptyIcon = if (isOpenedFavorites) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.PlaylistPlay
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -1112,24 +1062,28 @@ fun LibraryScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { shareSheetPlaylistId = openedPlaylist.id }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "Share playlist",
-                            tint = popupAccent
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            onDeletePlaylist(openedPlaylist.id)
-                            openedPlaylistId = null
+                    if (!isOpenedFavorites || tracks.isNotEmpty()) {
+                        IconButton(onClick = { shareSheetPlaylistId = openedPlaylist.id }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share playlist",
+                                tint = popupAccent
+                            )
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Delete playlist",
-                            tint = popupSecondaryColor
-                        )
+                    }
+                    if (!isOpenedFavorites) {
+                        IconButton(
+                            onClick = {
+                                onDeletePlaylist(openedPlaylist.id)
+                                openedPlaylistId = null
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete playlist",
+                                tint = popupSecondaryColor
+                            )
+                        }
                     }
                     if (forestPalette != null) {
                         IconButton(onClick = { openedPlaylistId = null }) {
@@ -1309,7 +1263,11 @@ fun LibraryScreen(
                 HorizontalDivider(color = tokens.hairlineSubtle)
                 if (tracks.isEmpty()) {
                     Text(
-                        text = "Empty playlist. Use the menu (⋮) or Playlist button on any song to add tracks here.",
+                        text = if (isOpenedFavorites) {
+                            "No favorite songs yet. Tap the heart icon on any song to add it here."
+                        } else {
+                            "Empty playlist. Use the menu (⋮) or Playlist button on any song to add tracks here."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.fgTertiary,
                         modifier = Modifier.padding(vertical = 24.dp)
@@ -1342,16 +1300,18 @@ fun LibraryScreen(
                                     onToggleLike = { onToggleLike(tr) },
                                     onMoreClick = { onTrackMore(tr) },
                                     trailingExtra = {
-                                        IconButton(
-                                            onClick = { onDislikeFromPlaylist(tr, openedPlaylist.id) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ThumbDownOffAlt,
-                                                contentDescription = "Dislike & remove ${tr.title}",
-                                                tint = tokens.fgTertiary,
-                                                modifier = Modifier.size(17.dp)
-                                            )
+                                        if (!isOpenedFavorites) {
+                                            IconButton(
+                                                onClick = { onDislikeFromPlaylist(tr, openedPlaylist.id) },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ThumbDownOffAlt,
+                                                    contentDescription = "Dislike & remove ${tr.title}",
+                                                    tint = tokens.fgTertiary,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
                                         }
                                         if (smartCfg != null) {
                                             IconButton(
@@ -1473,8 +1433,16 @@ fun LibraryScreen(
     }
 
     shareSheetPlaylistId?.let { shareId ->
-        val pl = playlists.firstOrNull { it.id == shareId }
-        val plTracks = playlistTracks[shareId].orEmpty()
+        val pl = if (shareId == FAVORITES_PLAYLIST_ID) {
+            favoritesPlaylist
+        } else {
+            playlists.firstOrNull { it.id == shareId }
+        }
+        val plTracks = if (shareId == FAVORITES_PLAYLIST_ID) {
+            likedTracks
+        } else {
+            playlistTracks[shareId].orEmpty()
+        }
         if (pl != null) {
             ShareJellyBeatPlaylistSheet(
                 playlistName = pl.name,
@@ -1596,6 +1564,7 @@ private fun LibraryPlaylistCard(
     tracks: List<Track>,
     isPlaying: Boolean = false,
     isSmart: Boolean = false,
+    isFavorites: Boolean = false,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier
@@ -1609,7 +1578,7 @@ private fun LibraryPlaylistCard(
         color = if (tokens.isDark) Color.White.copy(alpha = 0.075f) else tokens.bgRaised.copy(alpha = 0.96f),
         border = BorderStroke(
             1.dp,
-            if (isSmart) tokens.accent.copy(alpha = 0.42f)
+            if (isSmart || isFavorites) tokens.accent.copy(alpha = 0.42f)
             else if (tokens.isDark) Color.White.copy(alpha = 0.13f)
             else tokens.hairlineDefault
         ),
@@ -1622,7 +1591,8 @@ private fun LibraryPlaylistCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f),
-                    cornerRadius = 14.dp
+                    cornerRadius = 14.dp,
+                    emptyIcon = if (isFavorites) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.PlaylistPlay
                 )
                 if (isSmart) {
                     Surface(
@@ -1643,6 +1613,25 @@ private fun LibraryPlaylistCard(
                                 text = "SMART",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = tokens.accent
+                            )
+                        }
+                    }
+                } else if (isFavorites && tracks.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = tokens.bgBase.copy(alpha = 0.86f),
+                        border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .size(26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = tokens.accent,
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }

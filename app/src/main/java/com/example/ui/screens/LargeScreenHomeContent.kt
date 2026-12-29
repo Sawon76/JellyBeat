@@ -71,9 +71,13 @@ import com.example.data.repository.SuggestedPlaylist
 import com.example.model.Track
 import com.example.ui.HomeShelf
 import com.example.ui.HomeUiState
+import com.example.ui.components.ArtistCard
+import com.example.ui.components.HorizontalMusicCard
 import com.example.ui.components.LargeScreenHeroSplitSkeleton
 import com.example.ui.components.LargeScreenPlaylistRowSkeleton
 import com.example.ui.components.LargeScreenSongShelfSkeleton
+import com.example.ui.components.MUSIC_CARD_GAP
+import com.example.ui.components.MusicCard
 import com.example.ui.components.PlayingBarsIndicator
 import com.example.ui.components.PlaylistCoverBanner
 import com.example.ui.components.ShadeArtwork
@@ -621,22 +625,27 @@ fun LargeScreenHomeContent(
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)) {
                                 items(filteredPlaylists, key = { "fy_pl_${it.id}" }) { pl ->
                                     val isPlCurrent = pl.tracks.any { it.id == playback.currentTrack?.id }
-                                    LargeScreenPlaylistCard(
-                                        playlist = pl,
-                                        isSaved = pl.title.lowercase(Locale.ROOT) in savedPlaylistNames,
+                                    val isSaved = pl.title.lowercase(Locale.ROOT) in savedPlaylistNames
+                                    val collageUrls = pl.tracks.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4)
+                                    val art = collageUrls.firstOrNull().orEmpty()
+                                    HorizontalMusicCard(
+                                        title = pl.title,
+                                        subtitle = "${pl.tracks.size} songs",
+                                        artworkUrl = art,
+                                        collageArtworkUrls = collageUrls,
                                         isPlaying = isPlCurrent && playback.isPlaying,
-                                        surfaceSubtle = surfaceSubtle,
-                                        borderSubtle = borderSubtle,
-                                        onOpen = { openedPlaylistId = pl.id },
-                                        onPlay = {
-                                            if (isPlCurrent) onTogglePlayPause()
-                                            else if (pl.tracks.isNotEmpty()) onPlayTrack(pl.tracks.first(), pl.tracks)
-                                        },
-                                        onSave = { onSaveSuggestedPlaylist(pl) },
-                                        modifier = Modifier.width(172.dp)
+                                        onClick = { openedPlaylistId = pl.id },
+                                        onPlayClick = if (pl.tracks.isNotEmpty()) {
+                                            {
+                                                if (isPlCurrent) onTogglePlayPause()
+                                                else onPlayTrack(pl.tracks.first(), pl.tracks)
+                                            }
+                                        } else null,
+                                        isPlaylistAdded = isSaved,
+                                        onAddToPlaylistClick = { onSaveSuggestedPlaylist(pl) }
                                     )
                                 }
                             }
@@ -667,13 +676,23 @@ fun LargeScreenHomeContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)) {
                                 items(shelf.tracks, key = { "fy_trk_${shelf.title}_${it.id}" }) { track ->
-                                    LargeScreenSongCard(
-                                        track = track,
-                                        isCurrent = playback.currentTrack?.id == track.id,
-                                        isPlaying = playback.isPlaying,
-                                        onClick = { onPlayTrack(track, shelf.tracks) }
+                                    val isCurrent = playback.currentTrack?.id == track.id
+                                    HorizontalMusicCard(
+                                        title = track.title,
+                                        subtitle = track.artist,
+                                        artworkUrl = track.artworkUrl,
+                                        isPlaying = isCurrent && playback.isPlaying,
+                                        isLiked = track.id in likedTrackIds,
+                                        onToggleLike = { onToggleLike(track) },
+                                        onClick = {
+                                            if (isCurrent) onTogglePlayPause() else onPlayTrack(track, shelf.tracks)
+                                        },
+                                        onPlayClick = {
+                                            if (isCurrent) onTogglePlayPause() else onPlayTrack(track, shelf.tracks)
+                                        },
+                                        onLongClick = { onTrackMore(track) }
                                     )
                                 }
                             }
@@ -690,26 +709,32 @@ fun LargeScreenHomeContent(
             }
 
             "Playlists" -> {
-                // Multi-column grid of visual Playlist Cards
+                // Multi-column grid of unified 4:5 portrait MusicCards
                 items(filteredPlaylists.chunked(3), key = { "pl_grid_${it.first().id}" }) { rowPlaylists ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
                     ) {
                         rowPlaylists.forEach { pl ->
                             val isPlCurrent = pl.tracks.any { it.id == playback.currentTrack?.id }
-                            LargeScreenPlaylistCard(
-                                playlist = pl,
-                                isSaved = pl.title.lowercase(Locale.ROOT) in savedPlaylistNames,
+                            val isSaved = pl.title.lowercase(Locale.ROOT) in savedPlaylistNames
+                            val collageUrls = pl.tracks.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4)
+                            val art = collageUrls.firstOrNull().orEmpty()
+                            MusicCard(
+                                title = pl.title,
+                                subtitle = "${pl.tracks.size} songs",
+                                artworkUrl = art,
+                                collageArtworkUrls = collageUrls,
                                 isPlaying = isPlCurrent && playback.isPlaying,
-                                surfaceSubtle = surfaceSubtle,
-                                borderSubtle = borderSubtle,
-                                onOpen = { openedPlaylistId = pl.id },
-                                onPlay = {
-                                    if (isPlCurrent) onTogglePlayPause()
-                                    else if (pl.tracks.isNotEmpty()) onPlayTrack(pl.tracks.first(), pl.tracks)
-                                },
-                                onSave = { onSaveSuggestedPlaylist(pl) },
+                                onClick = { openedPlaylistId = pl.id },
+                                onPlayClick = if (pl.tracks.isNotEmpty()) {
+                                    {
+                                        if (isPlCurrent) onTogglePlayPause()
+                                        else onPlayTrack(pl.tracks.first(), pl.tracks)
+                                    }
+                                } else null,
+                                isPlaylistAdded = isSaved,
+                                onAddToPlaylistClick = { onSaveSuggestedPlaylist(pl) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -727,37 +752,16 @@ fun LargeScreenHomeContent(
                 items(artists.chunked(4), key = { "art_row_${it.first()}" }) { rowArtists ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
                     ) {
                         rowArtists.forEach { artistName ->
                             val avatar = artistAvatars[artistName.lowercase(Locale.ROOT)].orEmpty()
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(SquircleShape(16.dp))
-                                    .background(surfaceSubtle)
-                                    .border(1.dp, borderSubtle, SquircleShape(16.dp))
-                                    .spatialFocusRing(SquircleShape(16.dp))
-                                    .clickable { onPlayArtist(artistName) }
-                                    .padding(12.dp)
-                            ) {
-                                ShadeArtwork(
-                                    url = avatar,
-                                    title = artistName,
-                                    size = 72.dp,
-                                    cornerRadius = 36.dp
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = artistName,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = tokens.fgPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
+                            ArtistCard(
+                                name = artistName,
+                                artworkUrl = avatar,
+                                onClick = { onPlayArtist(artistName) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                         repeat(4 - rowArtists.size) {
                             Spacer(Modifier.weight(1f))

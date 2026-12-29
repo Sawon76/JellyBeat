@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.Immutable
@@ -11,6 +12,10 @@ import com.example.audio.PlaybackUiState
 import com.example.audio.QueueRemovalUndo
 import com.example.audio.QueueState
 import com.example.audio.ShadeAudioEngine
+import com.example.cloud.CloudSyncManager
+import com.example.cloud.CloudSyncUiState
+import com.example.cloud.DeleteAccountResult
+import com.example.cloud.SignOutResult
 import com.example.data.local.BlockedArtistEntity
 import com.example.data.local.CachedAutoPlaylist
 import com.example.audio.ShortSongFilter
@@ -36,6 +41,13 @@ import com.example.data.repository.ArtistSuggestion
 import com.example.data.repository.AutoPlaylistCatalogGenerator
 import com.example.data.repository.AutoplayQueueFilter
 import com.example.data.repository.DayTimeSlot
+import com.example.data.repository.DecadeFilter
+import com.example.data.repository.DiscoverFilterEngine
+import com.example.data.repository.DiscoverRepository
+import com.example.data.repository.DiscoverSectionData
+import com.example.data.repository.DiscoverSectionId
+import com.example.data.repository.DiscoverUserContext
+import com.example.data.repository.FeedTrackFilter
 import com.example.data.repository.ListeningStatsSummary
 import com.example.data.repository.OfflineSearchEngine
 import com.example.data.repository.PlaylistOverlapTracker
@@ -159,12 +171,35 @@ data class LyricsUiState(
     val notFound: Boolean = false
 )
 
+@Immutable
+data class ArtistDetailUiState(
+    val artistName: String = "",
+    val artworkUrl: String = "",
+    val tracks: List<Track> = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@Immutable
+data class DiscoverUiState(
+    val sections: List<DiscoverSectionData> = emptyList(),
+    val selectedDecade: DecadeFilter = DecadeFilter.DECADES_2000S,
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val isDecadeLoading: Boolean = false,
+    val loadingMoreSections: Set<DiscoverSectionId> = emptySet(),
+    val errorMessage: String? = null
+)
+
 class ShadeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = ShadeDatabase.getInstance(application)
     private val repository = ShadeRepository(application, database.shadeDao())
     private val prefs = PreferencesRepository(application)
     private val searchHistoryStore = SearchHistoryStore(application)
+    private val cloudSync = CloudSyncManager.getInstance(application)
+
+    val cloudSyncState: StateFlow<CloudSyncUiState> = cloudSync.uiState
 
     val settings: StateFlow<UserSettings> = prefs.settings.stateIn(
         scope = viewModelScope,
@@ -220,6 +255,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private val audioEngine = ShadeAudioEngine.getInstance(application)
+    private val discoverRepository = DiscoverRepository(application)
     private val listenTogetherManager = com.example.audio.ListenTogetherManager.getInstance(application)
     private val updateManager = AppUpdateManager(application)
 
@@ -267,6 +303,14 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _discoverState = MutableStateFlow(DiscoverUiState())
+    val discoverState: StateFlow<DiscoverUiState> = _discoverState.asStateFlow()
+    private val _artistDetailState = MutableStateFlow<ArtistDetailUiState?>(null)
+    val artistDetailState: StateFlow<ArtistDetailUiState?> = _artistDetailState.asStateFlow()
+    private var artistDetailJob: Job? = null
+    private var discoverLoadJob: Job? = null
+    private var discoverDecadeJob: Job? = null
 
     private val _searchState = MutableStateFlow(SearchUiState())
     val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
@@ -346,9 +390,14 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     init {
         listenTogetherManager.restoreSavedSessionIfAny()
         viewModelScope.launch {
+            var initialized = false
             settings.collect { s ->
                 repository.updateShortSongRule(s.hideShortSongsEnabled, s.minSongDurationMs)
                 audioEngine.setShortSongRule(s.hideShortSongsEnabled, s.minSongDurationMs)
+                if (initialized && !cloudSync.uiState.value.isSyncing) {
+                    cloudSync.markSettingsDirty()
+                }
+                initialized = true
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -434,7 +483,9 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                 repository.recordPlay(track, isPrivate)
                 if (!isPrivate) {
                     prefs.recordFirstPlayIfUnset()
-                    tasteChangesSinceHomeRefresh++
+                    if (resolvedOrigin != PlayOrigin.DISCOVER) {
+                        tasteChangesSinceHomeRefresh++
+                    }
                     scheduleAutoDownloadedSync()
                 }
             }
@@ -669,7 +720,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                         s.playbackSpeed,
                         s.eqEnabled,
                         s.eqBandGainsMb,
-                        s.bassBoostStrength,
+                        s.extraBassPercent,
                         s.skipSponsorSegments,
                         s.streamingQuality,
                         s.dataSaverEnabled,
@@ -682,7 +733,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                 .collectLatest {
                     val s = settings.value
                     audioEngine.setPlaybackSpeed(s.playbackSpeed)
-                    audioEngine.applyEqualizer(s.eqEnabled, s.eqBandGainsMb, s.bassBoostStrength)
+                    audioEngine.applyEqualizer(s.eqEnabled, s.eqBandGainsMb, s.extraBassPercent)
                     audioEngine.setSkipSponsorSegments(s.skipSponsorSegments)
                     audioEngine.setStreamingPreferences(s.streamingQuality, s.dataSaverEnabled)
                     audioEngine.setConstantVolumePreferences(
@@ -789,7 +840,12 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         homeFeedJob = viewModelScope.launch(Dispatchers.Default) {
             val timeSlot = DayTimeSlot.fromHour()
             val currentPrefs = prefs.settings.first()
-            val cachedAutoPlaylists = repository.getCachedAutoPlaylists().values.map { it.playlist }
+            val cachedAutoPlaylists = repository.getCachedAutoPlaylists().values
+                .map { it.playlist }
+                .mapNotNull { pl ->
+                    val kept = FeedTrackFilter.filterTracks(pl.tracks)
+                    if (kept.isEmpty()) null else pl.copy(tracks = kept)
+                }
             val taste = repository.getTasteProfile(timeSlot, currentPrefs.favoriteArtists)
             val meta = TasteRecommendationEngine.buildDaylistMetadata(timeSlot, taste)
 
@@ -847,9 +903,13 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
             tasteChangesSinceHomeRefresh = 0
 
             val offlineFallback = if (dayTracks.isEmpty() || shelves.isEmpty()) {
-                repository.getDownloadedTracksSnapshot()
+                FeedTrackFilter.filterTracks(repository.getDownloadedTracksSnapshot())
             } else {
                 emptyList()
+            }
+            val filteredSuggestedPlaylists = suggestedPlaylists.mapNotNull { pl ->
+                val kept = FeedTrackFilter.filterTracks(pl.tracks)
+                if (kept.isEmpty()) null else pl.copy(tracks = kept)
             }
             _homeState.update { current ->
                 val effectiveDaylist = when {
@@ -872,7 +932,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                 current.copy(
                     daylistTracks = effectiveDaylist,
                     shelves = effectiveShelves,
-                    suggestedPlaylists = suggestedPlaylists.ifEmpty { current.suggestedPlaylists },
+                    suggestedPlaylists = filteredSuggestedPlaylists.ifEmpty { current.suggestedPlaylists },
                     isLoading = false,
                     errorMessage = if (effectiveDaylist.isEmpty() && effectiveShelves.isEmpty()) {
                         "Unable to reach music catalog. Check your internet connection or play Downloads / Local Files."
@@ -1081,7 +1141,8 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         val unplayable = audioEngine.unplayableTrackIds.value
         val skipExplicit = settings.value.skipExplicit
         return tracks.filter { t ->
-            t.id !in unplayable &&
+            FeedTrackFilter.isAllowedInFeed(t) &&
+                t.id !in unplayable &&
                 t.id !in disliked &&
                 (!skipExplicit || !t.isExplicit) &&
                 t.artist.lowercase() !in blocked
@@ -1136,6 +1197,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     fun dislikeTrack(track: Track, removeFromPlaylistId: Long? = null) {
         viewModelScope.launch {
             prefs.blockSmartTrack(track.id, track.title, track.artist, track.artworkUrl)
+            repository.markDislikedTrackAdded(track.id)
             if (track.id in likedTrackIds.value) {
                 repository.toggleLike(track, isCurrentlyLiked = true)
             }
@@ -1162,6 +1224,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
             if (playback.value.currentTrack?.id == track.id) {
                 audioEngine.skipNext()
             }
+            removeTrackFromDiscoverUi(track.id)
             showToast(
                 if (removeFromPlaylistId != null) {
                     "Removed & won't suggest \"${track.title}\""
@@ -1430,15 +1493,115 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         contextQueue: List<Track> = listOf(track),
         origin: PlayOrigin = PlayOrigin.QUEUE
     ) {
+        if (track.unavailableOnDevice) return
         pendingOriginTrackId = track.id
         pendingOrigin = origin
         artistPlayJob?.cancel()
         // Never drop the song the user explicitly clicked; filter only the surrounding queue tracks.
-        val allowedOthers = filterAllowed(contextQueue).filterNot { it.id == track.id }
+        val allowedOthers = filterAllowed(contextQueue)
+            .filterNot { it.id == track.id || it.unavailableOnDevice }
         val initialQueue = listOf(track) + allowedOthers
         audioEngine.playQueue(initialQueue, startIndex = 0, userInitiated = true)
         if (track.source == TrackSource.MUSIC_CATALOG) {
             buildSimilarQueueForTrack(track)
+        }
+    }
+
+    fun toggleFavoriteArtist(artistName: String) {
+        val clean = artistName.trim()
+        if (clean.isBlank()) return
+        val isAlreadyChosen = settings.value.favoriteArtists.any { it.equals(clean, ignoreCase = true) }
+        if (isAlreadyChosen) {
+            removeFavoriteArtist(clean)
+        } else {
+            addFavoriteArtist(clean)
+        }
+    }
+
+    fun closeArtistDetail() {
+        artistDetailJob?.cancel()
+        _artistDetailState.value = null
+    }
+
+    fun openArtistDetail(artistName: String) {
+        val cleanArtist = artistName.trim()
+        if (cleanArtist.isEmpty()) return
+
+        artistDetailJob?.cancel()
+
+        fun matchesArtistStrict(track: Track): Boolean {
+            val extracted = TasteRecommendationEngine.extractArtists(track.artist)
+            return extracted.any { token ->
+                token.equals(cleanArtist, ignoreCase = true) ||
+                    (cleanArtist.length >= 4 && token.contains(cleanArtist, ignoreCase = true))
+            } || track.artist.equals(cleanArtist, ignoreCase = true)
+        }
+
+        val existingAvatar = artistAvatars.value[cleanArtist.lowercase()].orEmpty()
+        val cachedPool = (
+            likedTracks.value +
+                downloadedTracks.value +
+                recentHistory.value +
+                homeState.value.daylistTracks +
+                homeState.value.shelves.flatMap { it.tracks } +
+                homeState.value.suggestedPlaylists.flatMap { it.tracks } +
+                discoverState.value.sections.flatMap { it.tracks } +
+                searchState.value.musicResults
+            ).distinctBy { it.id }
+            .filter { matchesArtistStrict(it) }
+
+        val initialArt = existingAvatar.ifBlank {
+            cachedPool.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+        }
+
+        _artistDetailState.value = ArtistDetailUiState(
+            artistName = cleanArtist,
+            artworkUrl = initialArt,
+            tracks = cachedPool,
+            isLoading = true,
+            errorMessage = null
+        )
+
+        artistDetailJob = viewModelScope.launch {
+            val (onlineRaw, resolvedAvatar) = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val songsDef = async {
+                        runCatching { repository.searchMusic(cleanArtist, limit = 30) }
+                            .getOrDefault(emptyList())
+                    }
+                    val avatarDef = async {
+                        if (existingAvatar.isNotBlank()) existingAvatar
+                        else runCatching { repository.resolveArtistAvatar(cleanArtist) }.getOrDefault("")
+                    }
+                    songsDef.await() to avatarDef.await()
+                }
+            }
+
+            if (resolvedAvatar.isNotBlank()) {
+                _artistAvatars.update { it + (cleanArtist.lowercase() to resolvedAvatar) }
+            }
+
+            val onlineStrict = onlineRaw.filter { matchesArtistStrict(it) }
+            val merged = (onlineStrict + cachedPool)
+                .distinctBy { it.id }
+                .filter { it.id !in audioEngine.unplayableTrackIds.value }
+            val finalTracks = if (merged.isNotEmpty()) merged else onlineRaw.distinctBy { it.id }
+            val bestArt = resolvedAvatar.ifBlank {
+                finalTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+            }
+
+            _artistDetailState.update { current ->
+                if (current == null || !current.artistName.equals(cleanArtist, ignoreCase = true)) {
+                    current
+                } else {
+                    current.copy(
+                        artworkUrl = bestArt.ifBlank { current.artworkUrl },
+                        tracks = finalTracks,
+                        isLoading = false,
+                        errorMessage = if (finalTracks.isEmpty()) "No songs found for $cleanArtist" else null
+                    )
+                }
+            }
         }
     }
 
@@ -2299,8 +2462,66 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     fun removeDislikedTrack(trackId: String) {
         viewModelScope.launch {
             prefs.unblockSmartTrack(trackId)
+            repository.markDislikedTrackRemoved(trackId)
             showToast("Removed from Disliked")
         }
+    }
+
+    // ---- Optional Google Sign-In & Cloud Sync ----
+
+    fun signInWithGoogle(activity: Activity) {
+        viewModelScope.launch {
+            cloudSync.signInWithGoogle(activity)
+            // Rebuild personalized Home & Discover after cloud merge
+            lastHomeTasteFingerprint = ""
+            loadHomeFeed(forceRefresh = true, silent = true)
+        }
+    }
+
+    fun syncCloudNow() {
+        viewModelScope.launch {
+            val res = cloudSync.syncNow(force = true, silent = false)
+            if (res.isSuccess) {
+                lastHomeTasteFingerprint = ""
+                loadHomeFeed(forceRefresh = true, silent = true)
+            }
+        }
+    }
+
+    fun signOutFromCloud(forceWithoutUpload: Boolean, onResult: (SignOutResult) -> Unit) {
+        viewModelScope.launch {
+            val res = cloudSync.signOut(forceWithoutUpload = forceWithoutUpload)
+            if (res is SignOutResult.SignedOut) {
+                lastHomeTasteFingerprint = ""
+                tasteChangesSinceHomeRefresh = 0
+                loadHomeFeed(forceRefresh = true, silent = true)
+            }
+            onResult(res)
+        }
+    }
+
+    fun deleteCloudAccount(activity: Activity, onResult: (DeleteAccountResult) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = cloudSync.deleteAccount(activity)
+            if (res is DeleteAccountResult.Deleted) {
+                lastHomeTasteFingerprint = ""
+                tasteChangesSinceHomeRefresh = 0
+                loadHomeFeed(forceRefresh = true, silent = true)
+            }
+            onResult(res)
+        }
+    }
+
+    fun clearCloudSyncMessages() {
+        cloudSync.clearMessages()
+    }
+
+    fun onAppForegrounded() {
+        cloudSync.onAppForegrounded()
+    }
+
+    fun onAppBackgrounded() {
+        cloudSync.onAppBackgrounded()
     }
 
     fun unblockArtist(artistLower: String) {
@@ -2347,14 +2568,32 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     fun setSaveSearchHistory(enabled: Boolean) = viewModelScope.launch { prefs.setSaveSearchHistory(enabled) }
     fun setPlaySearchFromResults(enabled: Boolean) = viewModelScope.launch { prefs.setPlaySearchFromResults(enabled) }
     fun setPlaybackSpeed(speed: Float) = viewModelScope.launch { prefs.setPlaybackSpeed(speed) }
-    fun setEqEnabled(enabled: Boolean) = viewModelScope.launch { prefs.setEqEnabled(enabled) }
-    fun setEqPreset(preset: EqPreset) = viewModelScope.launch { prefs.setEqPreset(preset) }
+    fun setEqEnabled(enabled: Boolean) {
+        audioEngine.applyEqualizer(enabled, settings.value.eqBandGainsMb, settings.value.extraBassPercent)
+        viewModelScope.launch { prefs.setEqEnabled(enabled) }
+    }
+    fun setEqPreset(preset: EqPreset) {
+        val nextBands = if (preset == EqPreset.CUSTOM) {
+            settings.value.eqCustomBandGainsMb
+        } else {
+            preset.gainsMb
+        }
+        audioEngine.applyEqualizer(settings.value.eqEnabled, nextBands, settings.value.extraBassPercent)
+        viewModelScope.launch { prefs.setEqPreset(preset) }
+    }
     fun updateEqBand(index: Int, gainMb: Int) {
         val updated = settings.value.eqBandGainsMb.toMutableList()
         if (index in updated.indices) {
-            updated[index] = gainMb
+            val quantizedMb = (kotlin.math.round(gainMb / 50.0) * 50.0).toInt().coerceIn(-1200, 1200)
+            updated[index] = quantizedMb
+            audioEngine.applyEqualizer(settings.value.eqEnabled, updated, settings.value.extraBassPercent)
             viewModelScope.launch { prefs.setEqBandGains(updated) }
         }
+    }
+    fun setExtraBassPercent(percent: Int) {
+        val quantized = com.example.audio.ParametricEqDsp.quantizeExtraBassPercent(percent)
+        audioEngine.applyEqualizer(settings.value.eqEnabled, settings.value.eqBandGainsMb, quantized)
+        viewModelScope.launch { prefs.setExtraBassPercent(quantized) }
     }
     fun setBassBoost(strength: Int) = viewModelScope.launch { prefs.setBassBoost(strength) }
     fun nudgeLyricsOffset(deltaMs: Int) = viewModelScope.launch {
@@ -2447,6 +2686,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     fun blockSmartTrack(track: Track) {
         viewModelScope.launch {
             prefs.blockSmartTrack(track.id, track.title, track.artist, track.artworkUrl)
+            repository.markDislikedTrackAdded(track.id)
             repository.removeTrackFromNamedPlaylist(ShadeRepository.SMART_DOWNLOADS_PLAYLIST_NAME, track.id)
             if (track.id in settings.value.autoDownloadedTrackIds) {
                 val manualIds = repository.getManualDownloadTrackIds()
@@ -2826,8 +3066,311 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun markNotInterested(track: Track) {
+        dislikeTrack(track)
+    }
+
+    private fun removeTrackFromDiscoverUi(trackId: String) {
+        _discoverState.update { cur ->
+            val updated = cur.sections.mapNotNull { sec ->
+                val kept = sec.tracks.filterNot { it.id == trackId }
+                if (kept.isEmpty()) null else sec.copy(tracks = kept)
+            }
+            cur.copy(sections = updated)
+        }
+    }
+
+    private suspend fun buildDiscoverUserContext(): DiscoverUserContext {
+        val s = settings.value
+        val liked = likedTrackIds.value
+        val history = runCatching { repository.getPlayHistorySnapshot() }.getOrDefault(emptyList())
+        val events = runCatching { repository.getAllPlayEventsSnapshot() }.getOrDefault(emptyList())
+        val metadata = trackMetadata.value
+
+        val playCounts = mutableMapOf<String, Int>()
+        history.forEach { entry ->
+            playCounts[entry.trackId] = (playCounts[entry.trackId] ?: 0) + 1
+        }
+        events.forEach { ev ->
+            playCounts[ev.trackId] = maxOf(playCounts[ev.trackId] ?: 0, 1)
+        }
+
+        val genreFreq = mutableMapOf<String, Int>()
+        val artistFreq = mutableMapOf<String, Int>()
+        history.forEach { entry ->
+            val g = metadata[entry.trackId]?.resolvedGenre?.ifBlank { entry.genre } ?: entry.genre
+            if (g.isNotBlank() && !g.equals("Music", true) && !g.equals("Local", true)) {
+                val gl = g.lowercase()
+                genreFreq[gl] = (genreFreq[gl] ?: 0) + 1
+            }
+            val a = entry.artist.lowercase().trim()
+            if (a.isNotBlank() && a != "unknown artist") {
+                artistFreq[a] = (artistFreq[a] ?: 0) + 1
+            }
+        }
+        likedTracks.value.forEach { t ->
+            val g = metadata[t.id]?.resolvedGenre?.ifBlank { t.genre } ?: t.genre
+            if (g.isNotBlank() && !g.equals("Music", true) && !g.equals("Local", true)) {
+                val gl = g.lowercase()
+                genreFreq[gl] = (genreFreq[gl] ?: 0) + 2
+            }
+            val a = t.artist.lowercase().trim()
+            if (a.isNotBlank() && a != "unknown artist") {
+                artistFreq[a] = (artistFreq[a] ?: 0) + 2
+            }
+        }
+        s.favoriteArtists.forEach { fav ->
+            val a = fav.lowercase().trim()
+            if (a.isNotBlank()) artistFreq[a] = (artistFreq[a] ?: 0) + 3
+        }
+
+        val topGenres = genreFreq.entries.sortedByDescending { it.value }.take(6).map { it.key }.toSet()
+        val topArtists = artistFreq.entries.sortedByDescending { it.value }.take(15).map { it.key }.toSet()
+        val blockedArtistsLower = blockedArtists.value.map { it.artistNameLower }.toSet()
+
+        return DiscoverUserContext(
+            likedTrackIds = liked,
+            playCountsByTrackId = playCounts,
+            notInterestedTrackIds = s.blockedSmartTrackIds,
+            blockedArtistsLower = blockedArtistsLower,
+            topGenresLower = topGenres,
+            topArtistsLower = topArtists,
+            hasListeningHistory = history.isNotEmpty() || liked.isNotEmpty()
+        )
+    }
+
+    private fun applyDiscoverSnapshot(
+        snapshot: com.example.data.repository.CachedDiscoverSnapshot,
+        selectedDecade: DecadeFilter,
+        user: DiscoverUserContext
+    ): List<DiscoverSectionData> {
+        val rawOrdered = buildList {
+            DiscoverSectionId.entries.forEach { id ->
+                val rawTracks = if (id == DiscoverSectionId.THROUGH_THE_DECADES) {
+                    snapshot.decadeTracks[selectedDecade] ?: snapshot.sections[id].orEmpty()
+                } else {
+                    snapshot.sections[id].orEmpty()
+                }
+                if (rawTracks.isNotEmpty()) {
+                    add(
+                        DiscoverSectionData(
+                            id = id,
+                            tracks = rawTracks,
+                            hasMore = true,
+                            nextPage = 1
+                        )
+                    )
+                }
+            }
+        }
+        return DiscoverFilterEngine.buildFilteredSections(
+            orderedRawSections = rawOrdered,
+            user = user,
+            perSectionLimit = 12
+        )
+    }
+
+    fun loadDiscoverIfNeeded(forceRefresh: Boolean = false) {
+        val current = _discoverState.value
+        if (!forceRefresh && current.sections.isNotEmpty() && !current.isLoading) return
+        if (discoverLoadJob?.isActive == true && !forceRefresh) return
+
+        discoverLoadJob?.cancel()
+        discoverLoadJob = viewModelScope.launch {
+            val selectedDecade = _discoverState.value.selectedDecade
+            val user = withContext(Dispatchers.IO) { buildDiscoverUserContext() }
+
+            // 1. Show cached snapshot immediately if available
+            val cached = withContext(Dispatchers.IO) { discoverRepository.readCachedSnapshot() }
+            if (cached != null) {
+                val cachedSections = applyDiscoverSnapshot(cached, selectedDecade, user)
+                if (cachedSections.isNotEmpty()) {
+                    _discoverState.update {
+                        it.copy(
+                            sections = cachedSections,
+                            isLoading = false,
+                            isRefreshing = forceRefresh || !discoverRepository.isCacheFresh(cached),
+                            errorMessage = null
+                        )
+                    }
+                    if (!forceRefresh && discoverRepository.isCacheFresh(cached)) {
+                        return@launch
+                    }
+                }
+            }
+
+            _discoverState.update {
+                it.copy(
+                    isLoading = it.sections.isEmpty(),
+                    isRefreshing = it.sections.isNotEmpty(),
+                    errorMessage = null
+                )
+            }
+
+            try {
+                val fresh = discoverRepository.fetchFreshDiscoverSnapshot(
+                    user = user,
+                    selectedDecade = selectedDecade,
+                    onPartialSnapshot = { partial ->
+                        val partialFiltered = applyDiscoverSnapshot(partial, selectedDecade, user)
+                        if (partialFiltered.isNotEmpty()) {
+                            _discoverState.update { state ->
+                                state.copy(
+                                    sections = partialFiltered,
+                                    isLoading = false,
+                                    isRefreshing = true,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                    }
+                )
+                val filtered = applyDiscoverSnapshot(fresh, selectedDecade, user)
+                _discoverState.update { state ->
+                    if (filtered.isEmpty() && state.sections.isEmpty()) {
+                        state.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            errorMessage = "Couldn't load Discover right now. Check your connection and try again."
+                        )
+                    } else {
+                        state.copy(
+                            sections = if (filtered.isNotEmpty()) filtered else state.sections,
+                            isLoading = false,
+                            isRefreshing = false,
+                            errorMessage = null
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                _discoverState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = if (state.sections.isEmpty()) {
+                            "Couldn't load Discover right now. Check your connection and try again."
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectDiscoverDecade(decade: DecadeFilter) {
+        if (_discoverState.value.selectedDecade == decade &&
+            _discoverState.value.sections.any { it.id == DiscoverSectionId.THROUGH_THE_DECADES }
+        ) return
+
+        _discoverState.update { it.copy(selectedDecade = decade, isDecadeLoading = true) }
+        discoverDecadeJob?.cancel()
+        discoverDecadeJob = viewModelScope.launch {
+            val user = withContext(Dispatchers.IO) { buildDiscoverUserContext() }
+            val otherIds = _discoverState.value.sections
+                .filter { it.id != DiscoverSectionId.THROUGH_THE_DECADES }
+                .flatMap { it.tracks }
+                .map { it.id }.toSet()
+            val otherKeys = _discoverState.value.sections
+                .filter { it.id != DiscoverSectionId.THROUGH_THE_DECADES }
+                .flatMap { it.tracks }
+                .map { DiscoverFilterEngine.normalizeTrackKey(it.title, it.artist) }.toSet()
+
+            val cachedDecade = withContext(Dispatchers.IO) {
+                discoverRepository.readCachedSnapshot()?.decadeTracks?.get(decade)
+            }
+            val raw = if (!cachedDecade.isNullOrEmpty()) {
+                cachedDecade
+            } else {
+                runCatching { discoverRepository.fetchDecadeTracks(decade, page = 0) }.getOrDefault(emptyList())
+            }
+            val kept = DiscoverFilterEngine.filterAdditionalTracks(
+                candidates = raw,
+                user = user,
+                alreadyShownIds = otherIds,
+                alreadyShownKeys = otherKeys
+            ).take(12)
+
+            _discoverState.update { state ->
+                val withoutDecade = state.sections.filterNot { it.id == DiscoverSectionId.THROUGH_THE_DECADES }
+                val updated = if (kept.isNotEmpty()) {
+                    withoutDecade + DiscoverSectionData(
+                        id = DiscoverSectionId.THROUGH_THE_DECADES,
+                        tracks = kept,
+                        hasMore = true,
+                        nextPage = 1
+                    )
+                } else {
+                    withoutDecade
+                }
+                state.copy(sections = updated, isDecadeLoading = false)
+            }
+        }
+    }
+
+    fun loadMoreDiscoverSection(sectionId: DiscoverSectionId) {
+        val state = _discoverState.value
+        val section = state.sections.firstOrNull { it.id == sectionId } ?: return
+        if (!section.hasMore || sectionId in state.loadingMoreSections) return
+
+        _discoverState.update { it.copy(loadingMoreSections = it.loadingMoreSections + sectionId) }
+        viewModelScope.launch {
+            val user = withContext(Dispatchers.IO) { buildDiscoverUserContext() }
+            val allShownIds = _discoverState.value.sections.flatMap { it.tracks }.map { it.id }.toSet()
+            val allShownKeys = _discoverState.value.sections.flatMap { it.tracks }
+                .map { DiscoverFilterEngine.normalizeTrackKey(it.title, it.artist) }.toSet()
+
+            val fetched = runCatching {
+                discoverRepository.loadMoreForSection(
+                    sectionId = sectionId,
+                    decade = _discoverState.value.selectedDecade,
+                    user = user,
+                    page = section.nextPage
+                )
+            }.getOrDefault(emptyList())
+
+            val additions = DiscoverFilterEngine.filterAdditionalTracks(
+                candidates = fetched,
+                user = user,
+                alreadyShownIds = allShownIds,
+                alreadyShownKeys = allShownKeys
+            )
+
+            _discoverState.update { cur ->
+                val updatedSections = cur.sections.map { sec ->
+                    if (sec.id == sectionId) {
+                        sec.copy(
+                            tracks = sec.tracks + additions,
+                            hasMore = additions.isNotEmpty() && sec.nextPage < 5,
+                            nextPage = sec.nextPage + 1
+                        )
+                    } else {
+                        sec
+                    }
+                }
+                cur.copy(
+                    sections = updatedSections,
+                    loadingMoreSections = cur.loadingMoreSections - sectionId
+                )
+            }
+        }
+    }
+
+    fun playDiscoverTrack(track: Track, queue: List<Track>) {
+        playTrack(track, queue, PlayOrigin.DISCOVER)
+    }
+
+    fun playSurpriseMe() {
+        val outside = _discoverState.value.sections
+            .firstOrNull { it.id == DiscoverSectionId.OUTSIDE_YOUR_USUAL }
+            ?.tracks.orEmpty()
+        if (outside.isEmpty()) return
+        val shuffled = outside.shuffled()
+        playTrack(shuffled.first(), shuffled, PlayOrigin.DISCOVER)
+    }
+
     fun showToast(message: String) {
-        _toastMessage.value = message
+        // Intentionally suppressed: bottom snackbar messages are disabled.
     }
 
     fun clearToast() {

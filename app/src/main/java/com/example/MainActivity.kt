@@ -45,9 +45,11 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import com.example.ui.theme.SquircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -57,10 +59,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -101,6 +99,7 @@ import com.example.ui.ShadeViewModel
 import com.example.share.JellyBeatPlaylistShare
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AppWindowClass
+import com.example.ui.components.ArtistDetailSheet
 import com.example.ui.components.DockDestination
 import com.example.ui.components.ImportJellyBeatPlaylistSheet
 import com.example.ui.components.ImportPlaylistSheet
@@ -118,6 +117,7 @@ import com.example.ui.components.liquidGlassBackdropSource
 import com.example.ui.components.rememberForestGlassPalette
 import com.example.ui.components.rememberLiquidGlassBackdropState
 import com.example.ui.screens.ArtistOnboardingScreen
+import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LargeScreenHomeContent
@@ -143,6 +143,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 const val ROUTE_HOME = "home"
+const val ROUTE_DISCOVER = "discover"
 const val ROUTE_SEARCH = "search"
 const val ROUTE_LIBRARY = "library"
 const val ROUTE_SETTINGS = "settings"
@@ -245,6 +246,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         appViewModel?.retryInstallIfPermissionGranted()
         appViewModel?.refreshHomeIfNeeded()
+        appViewModel?.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        appViewModel?.onAppBackgrounded()
     }
 }
 
@@ -264,7 +271,6 @@ fun ShadeTubeApp(
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val listenTogetherState by viewModel.listenTogether.collectAsStateWithLifecycle()
     val queueState by viewModel.queueState.collectAsStateWithLifecycle()
-    val queueUndoEvent by viewModel.queueUndoEvent.collectAsStateWithLifecycle()
     val pendingPlaylistTrack by viewModel.pendingPlaylistPickerTrack.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val likedTrackIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
@@ -272,7 +278,6 @@ fun ShadeTubeApp(
     val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
     val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val onboardingResolved by viewModel.onboardingResolved.collectAsStateWithLifecycle()
     val showNameOnboarding by viewModel.showNameOnboarding.collectAsStateWithLifecycle()
     val showArtistOnboarding by viewModel.showArtistOnboarding.collectAsStateWithLifecycle()
@@ -324,7 +329,7 @@ fun ShadeTubeApp(
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val navRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
-        val primaryRoutes = remember { listOf(ROUTE_HOME, ROUTE_SEARCH, ROUTE_LIBRARY) }
+        val primaryRoutes = remember { listOf(ROUTE_HOME, ROUTE_DISCOVER, ROUTE_SEARCH, ROUTE_LIBRARY) }
         val pagerState = rememberPagerState(initialPage = 0, pageCount = { primaryRoutes.size })
         val pagerScope = rememberCoroutineScope()
         val dockScrubFlow = remember { MutableStateFlow<Float?>(null) }
@@ -397,7 +402,6 @@ fun ShadeTubeApp(
         var optionsTrack by remember { mutableStateOf<Track?>(null) }
         var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
 
-        val snackbarHostState = remember { SnackbarHostState() }
         val context = LocalContext.current
         var notificationPermissionRequested by rememberSaveable { mutableStateOf(false) }
         val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -450,35 +454,15 @@ fun ShadeTubeApp(
         LaunchedEffect(currentRoute) {
             if (currentRoute == ROUTE_HOME) {
                 viewModel.refreshHomeIfNeeded()
-            }
-        }
-
-        LaunchedEffect(toastMessage) {
-            toastMessage?.let { msg ->
-                snackbarHostState.showSnackbar(msg)
-                viewModel.clearToast()
-            }
-        }
-
-        LaunchedEffect(queueUndoEvent) {
-            queueUndoEvent?.let { undo ->
-                val result = snackbarHostState.showSnackbar(
-                    message = undo.label,
-                    actionLabel = "Undo",
-                    withDismissAction = true,
-                    duration = SnackbarDuration.Short
-                )
-                if (result == SnackbarResult.ActionPerformed) {
-                    viewModel.undoLastQueueRemoval()
-                } else {
-                    viewModel.dismissQueueUndo()
-                }
+            } else if (currentRoute == ROUTE_DISCOVER) {
+                viewModel.loadDiscoverIfNeeded()
             }
         }
 
         val destinations = remember {
             listOf(
                 DockDestination(ROUTE_HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home),
+                DockDestination(ROUTE_DISCOVER, R.string.nav_discover, Icons.Rounded.Explore, Icons.Outlined.Explore),
                 DockDestination(ROUTE_SEARCH, R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search),
                 DockDestination(ROUTE_LIBRARY, R.string.nav_library, Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic)
             )
@@ -613,23 +597,26 @@ fun ShadeTubeApp(
                                             onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
                                             onPlayTrack = { track, queue -> viewModel.playTrack(track, queue, PlayOrigin.HOME) },
                                             onTogglePlayPause = viewModel::togglePlayPause,
-                                            onPlayArtist = viewModel::playFavoriteArtist,
+                                            onPlayArtist = viewModel::openArtistDetail,
                                             onToggleLike = viewModel::toggleLike,
                                             onSaveSuggestedPlaylist = viewModel::saveSuggestedPlaylist,
                                             onTrackMore = { optionsTrack = it }
                                         )
                                     } else {
+                                        val homeRecentTracks = remember(recentHistory) {
+                                            com.example.data.repository.FeedTrackFilter.filterTracks(recentHistory)
+                                        }
                                         HomeScreen(
                                             homeState = homeState,
                                             playback = playback,
                                             settings = settings,
-                                            recentTracks = recentHistory,
+                                            recentTracks = homeRecentTracks,
                                             savedPlaylistNames = savedPlaylistNames,
                                             likedTrackIds = likedTrackIds,
                                             artistAvatars = artistAvatars,
                                             onPlayTrack = { track, queue -> viewModel.playTrack(track, queue, PlayOrigin.HOME) },
                                             onTogglePlayPause = viewModel::togglePlayPause,
-                                            onPlayArtist = viewModel::playFavoriteArtist,
+                                            onPlayArtist = viewModel::openArtistDetail,
                                             onToggleLike = viewModel::toggleLike,
                                             onDislikeTrack = { track -> viewModel.dislikeTrack(track) },
                                             onPlayNextPlaylist = viewModel::playNextCollection,
@@ -649,6 +636,32 @@ fun ShadeTubeApp(
                                 }
 
                                         1 -> {
+                                            val discoverState by viewModel.discoverState.collectAsStateWithLifecycle()
+                                            DiscoverScreen(
+                                                discoverState = discoverState,
+                                                playback = playback,
+                                                likedTrackIds = likedTrackIds,
+                                                downloadedTrackIds = downloadedTrackIds,
+                                                activeDownloads = activeDownloads,
+                                                eqEnabled = settings.eqEnabled,
+                                                hasAppUpdate = updateState.availableUpdate != null,
+                                                onLoadIfNeeded = { viewModel.loadDiscoverIfNeeded() },
+                                                onRefresh = { viewModel.loadDiscoverIfNeeded(forceRefresh = true) },
+                                                onSelectDecade = viewModel::selectDiscoverDecade,
+                                                onLoadMoreSection = viewModel::loadMoreDiscoverSection,
+                                                onPlayTrack = viewModel::playDiscoverTrack,
+                                                onTogglePlayPause = viewModel::togglePlayPause,
+                                                onSurpriseMe = viewModel::playSurpriseMe,
+                                                onToggleLike = viewModel::toggleLike,
+                                                onNotInterested = viewModel::markNotInterested,
+                                                onTrackMore = { optionsTrack = it },
+                                                onOpenListenIdentify = { showListenIdentifySheet = true },
+                                                onOpenEqualizer = { navController.navigate(ROUTE_EQUALIZER) },
+                                                onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
+                                            )
+                                        }
+
+                                        2 -> {
                                             val searchState by viewModel.searchState.collectAsStateWithLifecycle()
                                             val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
                                             SearchScreen(
@@ -668,12 +681,20 @@ fun ShadeTubeApp(
                                                 onTogglePrivateMode = viewModel::toggleSearchPrivateMode,
                                                 onRemoveHistoryItem = viewModel::removeSearchHistoryItem,
                                                 onClearHistory = viewModel::clearSearchHistory,
-                                                onPlayArtist = viewModel::playFavoriteArtist,
-                                                onPlayCollection = viewModel::playCollectionTrack
+                                                onPlayArtist = viewModel::openArtistDetail,
+                                                onPlayCollection = viewModel::playCollectionTrack,
+                                                savedPlaylistNames = remember(playlists) {
+                                                    playlists.mapTo(HashSet(playlists.size)) { it.name.lowercase(Locale.ROOT) }
+                                                },
+                                                onSavePlaylist = { pl ->
+                                                    if (pl.tracks.isNotEmpty()) {
+                                                        viewModel.saveImportedPlaylist(pl.name, "", pl.tracks)
+                                                    }
+                                                }
                                             )
                                         }
 
-                                        2 -> {
+                                        3 -> {
                                             val likedTracks by viewModel.likedTracks.collectAsStateWithLifecycle()
                                             val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
                                             val downloadedTotalBytes by viewModel.downloadedTotalBytes.collectAsStateWithLifecycle()
@@ -775,6 +796,8 @@ fun ShadeTubeApp(
                                     (recentHistory + localTracks + downloadedTracks).distinctBy { it.id }
                                 }
 
+                                val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+
                                 SettingsScreen(
                                     settings = settings,
                                     blockedArtists = blockedArtists,
@@ -829,7 +852,13 @@ fun ShadeTubeApp(
                                     onClearHistory = viewModel::clearHistory,
                                     onOpenEqualizer = { navController.navigate(ROUTE_EQUALIZER) },
                                     onOpenStats = { navController.navigate(ROUTE_STATS) },
-                                    onDownloadAndInstallUpdate = viewModel::startUpdateDownloadAndInstall
+                                    onDownloadAndInstallUpdate = viewModel::startUpdateDownloadAndInstall,
+                                    cloudSyncState = cloudSyncState,
+                                    onSignInWithGoogle = viewModel::signInWithGoogle,
+                                    onSyncCloudNow = viewModel::syncCloudNow,
+                                    onSignOutCloud = viewModel::signOutFromCloud,
+                                    onDeleteCloudAccount = { act -> viewModel.deleteCloudAccount(act) },
+                                    onDismissCloudSyncMessage = viewModel::clearCloudSyncMessages
                                 )
                             }
 
@@ -841,7 +870,7 @@ fun ShadeTubeApp(
                                     onToggleEq = viewModel::setEqEnabled,
                                     onSelectPreset = viewModel::setEqPreset,
                                     onUpdateBand = viewModel::updateEqBand,
-                                    onUpdateBassBoost = viewModel::setBassBoost
+                                    onUpdateExtraBass = viewModel::setExtraBassPercent
                                 )
                             }
 
@@ -1141,13 +1170,32 @@ fun ShadeTubeApp(
                 }
             }
 
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = if (showNowPlaying) 12.dp else 80.dp)
-            )
+            // Artist Detail Sheet / Large-Screen Dialog (opened when tapping any artist anywhere in the app)
+            val artistDetail by viewModel.artistDetailState.collectAsStateWithLifecycle()
+            artistDetail?.let { detail ->
+                val isFavorite = settings.favoriteArtists.any {
+                    it.equals(detail.artistName, ignoreCase = true)
+                }
+                val largePalette = if (useRail) rememberForestGlassPalette() else null
+                CompositionLocalProvider(LocalLargeScreenForestPalette provides largePalette) {
+                    ArtistDetailSheet(
+                        state = detail,
+                        isFavoriteArtist = isFavorite,
+                        playback = playback,
+                        likedTrackIds = likedTrackIds,
+                        downloadedTrackIds = downloadedTrackIds,
+                        activeDownloads = activeDownloads,
+                        onDismiss = viewModel::closeArtistDetail,
+                        onToggleFavoriteArtist = { viewModel.toggleFavoriteArtist(detail.artistName) },
+                        onPlayTrack = viewModel::playCollectionTrack,
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onPlayNextAll = viewModel::playNextCollection,
+                        onAddAllToQueue = viewModel::addCollectionToQueue,
+                        onToggleLike = viewModel::toggleLike,
+                        onTrackMore = { optionsTrack = it }
+                    )
+                }
+            }
 
             // Track Action Bottom Sheet / Large-Screen Dialog
             optionsTrack?.let { tr ->
@@ -1171,6 +1219,7 @@ fun ShadeTubeApp(
                         onTogglePinSmart = { viewModel.togglePinSmartTrack(tr) },
                         onExcludeSmart = { viewModel.blockSmartTrack(tr) },
                         currentLanguage = resolvedLang,
+                        onNotInterested = { viewModel.markNotInterested(tr) },
                         onReportWrongLanguage = { chosen ->
                             viewModel.reportWrongTrackLanguage(tr, chosen)
                         },

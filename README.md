@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v7.2.0%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v7.2.1%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-7.2.0-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-7.2.1-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,16 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v7.2.0** (latest update: **Forest-Glass Large-Screen UI, Redesigned Now Playing, Unified Playlist Import, Cohesive Popups, and Refined Calm Light Mode**):*
+*Everything included up to **v7.2.1** (latest update: **Optional Google Sign-In & Cloud Sync, Discover Tab, Redesigned Cards, Upgraded 5-Band DSP Equalizer, and Artist Detail View**):*
+
+### 🚀 Highlights in v7.2.1
+- **Optional Google Sign-In & Cloud Sync:** Back up and sync playlists, favorites, listening history, stats, and preferences across devices while staying local-first
+- **New Discover tab:** Explore Outside Your Usual, Trending Now, Loved by Others, Most Played, New Releases, and Through the Decades
+- **Redesigned music & artist cards:** Portrait 4:5 artwork cards with progressive blur, quick favorite & playlist actions, playlist collages, and circular artist cards
+- **Artist detail view:** Tap any artist anywhere in the app to browse their tracks and add or remove them from your chosen artists
+- **Upgraded 5-band software Equalizer:** Real-time parametric DSP with 25 presets, Extra Bass control, and an aligned frequency response graph
+- **Favorites playlist & cleaner feeds:** Moved Favorites into a dedicated Library playlist and filtered long (> 15 min) and Lo-Fi tracks from Home & Discover
+- **Large-screen Now Playing polish:** Unified control alignment across Player & Lyrics views with expanded lyrics space
 
 ### 🚀 Highlights in v7.2.0
 - **Calm forest-green large-screen UI:** Redesigned 3-column laptop & adaptive tablet workspace with live top-bar search, Up Next rail/drawer, and synced lyrics inside the main player
@@ -133,7 +142,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 No building required — ready-to-install APKs are published directly in [**GitHub Releases**](https://github.com/Sawon76/JellyBeat/releases/latest):
 
-1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository — or [**click here to download `JellyBeat.v_7.0.2.apk` directly**](https://github.com/Sawon76/JellyBeat/releases/download/v7.0.2/JellyBeat.v_7.0.2.apk).
+1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository to download the latest **`JellyBeat v_7.2.1.apk`**.
 2. Open the downloaded `.apk` on your Android device and tap **Install** *(allow "Install unknown apps" if prompted by Android)*.
 3. Once installed, JellyBeat also supports **in-app update checks** so staying on the latest release is effortless.
 
@@ -148,5 +157,5 @@ No building required — ready-to-install APKs are published directly in [**GitH
 ---
 
 <div align="center">
-  <sub>Made with ❤️ for music lovers · <b>JellyBeat v7.0.2</b></sub>
+  <sub>Made with ❤️ for music lovers · <b>JellyBeat v7.2.1</b></sub>
 </div>

@@ -43,6 +43,9 @@ local.properties
 .env.*
 google-services.json
 database.rules.json
+firestore.rules
+*.rules
+docs/FIREBASE_CLOUD_SYNC_SETUP.md
 firebase-rules-tests/
 debug.keystore
 *.jks

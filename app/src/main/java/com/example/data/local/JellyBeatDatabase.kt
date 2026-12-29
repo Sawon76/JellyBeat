@@ -19,9 +19,10 @@ import java.io.RandomAccessFile
         PlayHistoryEntity::class,
         BlockedArtistEntity::class,
         DownloadedTrackEntity::class,
-        TrackMetadataEntity::class
+        TrackMetadataEntity::class,
+        SyncTombstoneEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ShadeDatabase : RoomDatabase() {
@@ -264,8 +265,54 @@ abstract class ShadeDatabase : RoomDatabase() {
             }
         }
 
+        @VisibleForTesting
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureColumns(
+                    db,
+                    "liked_tracks",
+                    listOf("updatedAt" to "INTEGER NOT NULL DEFAULT 0")
+                )
+                db.execSQL("UPDATE `liked_tracks` SET `updatedAt` = `likedAt` WHERE `updatedAt` = 0")
+
+                ensureColumns(
+                    db,
+                    "playlists",
+                    listOf(
+                        "syncId" to "TEXT NOT NULL DEFAULT ''",
+                        "updatedAt" to "INTEGER NOT NULL DEFAULT 0"
+                    )
+                )
+                db.execSQL(
+                    """
+                    UPDATE `playlists`
+                    SET `syncId` = 'pl_' || `id` || '_' || lower(hex(randomblob(8)))
+                    WHERE `syncId` = ''
+                    """.trimIndent()
+                )
+                db.execSQL("UPDATE `playlists` SET `updatedAt` = `createdAt` WHERE `updatedAt` = 0")
+
+                ensureColumns(
+                    db,
+                    "playlist_tracks",
+                    listOf("position" to "INTEGER NOT NULL DEFAULT 0")
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sync_tombstones` (
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `deletedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`entityType`, `entityId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         private const val DB_NAME = "shadetube_local.db"
-        private const val CURRENT_DB_VERSION = 4
+        private const val CURRENT_DB_VERSION = 5
 
         /**
          * Creates a point-in-time backup of the SQLite database before running a schema migration
@@ -352,7 +399,7 @@ abstract class ShadeDatabase : RoomDatabase() {
                         ShadeDatabase::class.java,
                         DB_NAME
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                         // Never wipe user playlists, favourites, or downloads on an app upgrade.
                         .fallbackToDestructiveMigrationOnDowngrade(true)
                         .build()

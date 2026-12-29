@@ -277,7 +277,7 @@ object TasteRecommendationEngine {
             DayTimeSlot.MORNING -> listOf("acoustic", "unplugged", "morning melody")
             DayTimeSlot.AFTERNOON -> listOf("hits", "pop", "chill")
             DayTimeSlot.EVENING -> listOf("romantic", "soulful", "acoustic")
-            DayTimeSlot.NIGHT -> listOf("slow", "lofi", "unplugged")
+            DayTimeSlot.NIGHT -> listOf("slow", "acoustic", "unplugged")
         }
         val chosenMood = moodSuffix[refreshSeed % moodSuffix.size]
 
@@ -669,10 +669,10 @@ object TasteRecommendationEngine {
         val moodDefinitions = listOf(
             Triple(
                 "Calm",
-                "Acoustic, lofi & mellow tracks to unwind",
+                "Acoustic, mellow & chill tracks to unwind",
                 listOf(
                     "calm acoustic $primaryLang" to "IN",
-                    "lofi chill unplugged songs" to "IN",
+                    "chill unplugged songs" to "IN",
                     "soft relaxing melodies" to "IN"
                 )
             ),
@@ -723,6 +723,12 @@ object TasteRecommendationEngine {
             playedFull && isFavorite -> 0.9
             playedFull -> 0.7
             else -> 0.3
+        }
+        PlayOrigin.DISCOVER -> when {
+            isFavorite && playedFull -> 0.85
+            isFavorite -> 0.55
+            playedFull -> 0.45
+            else -> 0.08
         }
     }
 

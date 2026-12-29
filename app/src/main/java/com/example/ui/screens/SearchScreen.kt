@@ -96,7 +96,11 @@ import com.example.data.repository.SearchSuggestion
 import com.example.data.repository.SuggestionSource
 import com.example.model.Track
 import com.example.ui.SearchUiState
+import com.example.ui.components.ARTIST_CARD_DEFAULT_SIZE
+import com.example.ui.components.ArtistCard
+import com.example.ui.components.HorizontalMusicCard
 import com.example.ui.components.LocalLargeScreenForestPalette
+import com.example.ui.components.MUSIC_CARD_GAP
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.components.TrackListRow
 import com.example.ui.theme.LocalShadeTokens
@@ -130,7 +134,9 @@ fun SearchScreen(
     onRemoveHistoryItem: (String) -> Unit = {},
     onClearHistory: () -> Unit = {},
     onPlayArtist: (String) -> Unit = {},
-    onPlayCollection: (Track, List<Track>) -> Unit = { t, q -> onPlayTrack(t, q) }
+    onPlayCollection: (Track, List<Track>) -> Unit = { t, q -> onPlayTrack(t, q) },
+    savedPlaylistNames: Set<String> = emptySet(),
+    onSavePlaylist: ((SearchPlaylistResult) -> Unit)? = null
 ) {
     val tokens = LocalShadeTokens.current
     val forestPalette = LocalLargeScreenForestPalette.current
@@ -602,10 +608,17 @@ fun SearchScreen(
                                 val topSong = searchState.musicResults.firstOrNull()
                                 if (topSong != null) {
                                     item(key = "top_result") {
-                                        TopResultCard(
-                                            track = topSong,
-                                            onPlay = { onPlayTrack(topSong, searchState.musicResults) },
-                                            onMore = { onTrackMore(topSong) }
+                                        val isCurrent = playback.currentTrack?.id == topSong.id
+                                        HorizontalMusicCard(
+                                            title = topSong.title,
+                                            subtitle = topSong.artist,
+                                            artworkUrl = topSong.artworkUrl,
+                                            isPlaying = isCurrent && playback.isPlaying,
+                                            isLiked = topSong.id in likedTrackIds,
+                                            onToggleLike = { onToggleLike(topSong) },
+                                            onClick = { onPlayTrack(topSong, searchState.musicResults) },
+                                            onPlayClick = { onPlayTrack(topSong, searchState.musicResults) },
+                                            onLongClick = { onTrackMore(topSong) }
                                         )
                                     }
                                 }
@@ -634,9 +647,14 @@ fun SearchScreen(
                                         SectionHeaderWithSeeAll("Artists") { onSelectFilter(SearchFilterChip.ARTISTS) }
                                     }
                                     item(key = "row_artists") {
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)) {
                                             items(searchState.artistResults.take(8), key = { "art_${it.name.lowercase()}" }) { artist ->
-                                                ArtistSearchTile(artist = artist, onClick = { onPlayArtist(artist.name) })
+                                                ArtistCard(
+                                                    name = artist.name,
+                                                    artworkUrl = artist.artworkUrl,
+                                                    onClick = { onPlayArtist(artist.name) },
+                                                    modifier = Modifier.width(ARTIST_CARD_DEFAULT_SIZE)
+                                                )
                                             }
                                         }
                                     }
@@ -646,13 +664,24 @@ fun SearchScreen(
                                     item(key = "sec_albums") {
                                         SectionHeaderWithSeeAll("Albums") { onSelectFilter(SearchFilterChip.ALBUMS) }
                                     }
-                                    items(searchState.albumResults.take(3), key = { "all_alb_${it.title.lowercase()}" }) { album ->
-                                        AlbumSearchRow(
-                                            album = album,
-                                            onClick = {
-                                                album.tracks.firstOrNull()?.let { first -> onPlayCollection(first, album.tracks) }
+                                    item(key = "row_albums") {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)) {
+                                            items(searchState.albumResults.take(8), key = { "all_alb_${it.title.lowercase()}" }) { album ->
+                                                val isAlbPlaying = playback.isPlaying && album.tracks.any { it.id == playback.currentTrack?.id }
+                                                HorizontalMusicCard(
+                                                    title = album.title,
+                                                    subtitle = album.artist.ifBlank { "${album.tracks.size} songs" },
+                                                    artworkUrl = album.artworkUrl,
+                                                    isPlaying = isAlbPlaying,
+                                                    onClick = {
+                                                        album.tracks.firstOrNull()?.let { first -> onPlayCollection(first, album.tracks) }
+                                                    },
+                                                    onPlayClick = if (album.tracks.isNotEmpty()) {
+                                                        { album.tracks.firstOrNull()?.let { first -> onPlayCollection(first, album.tracks) } }
+                                                    } else null
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
 
@@ -660,13 +689,29 @@ fun SearchScreen(
                                     item(key = "sec_playlists") {
                                         SectionHeaderWithSeeAll("Playlists") { onSelectFilter(SearchFilterChip.PLAYLISTS) }
                                     }
-                                    items(searchState.playlistResults.take(3), key = { "all_pl_${it.id}" }) { pl ->
-                                        PlaylistSearchRow(
-                                            playlist = pl,
-                                            onClick = {
-                                                pl.tracks.firstOrNull()?.let { first -> onPlayCollection(first, pl.tracks) }
+                                    item(key = "row_playlists") {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)) {
+                                            items(searchState.playlistResults.take(8), key = { "all_pl_${it.id}" }) { pl ->
+                                                val isPlPlaying = playback.isPlaying && pl.tracks.any { it.id == playback.currentTrack?.id }
+                                                val isSaved = pl.name.lowercase() in savedPlaylistNames
+                                                val collageUrls = pl.tracks.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4)
+                                                HorizontalMusicCard(
+                                                    title = pl.name,
+                                                    subtitle = "${pl.tracks.size} songs",
+                                                    artworkUrl = pl.artworkUrl.ifBlank { collageUrls.firstOrNull().orEmpty() },
+                                                    collageArtworkUrls = collageUrls,
+                                                    isPlaying = isPlPlaying,
+                                                    onClick = {
+                                                        pl.tracks.firstOrNull()?.let { first -> onPlayCollection(first, pl.tracks) }
+                                                    },
+                                                    onPlayClick = if (pl.tracks.isNotEmpty()) {
+                                                        { pl.tracks.firstOrNull()?.let { first -> onPlayCollection(first, pl.tracks) } }
+                                                    } else null,
+                                                    isPlaylistAdded = isSaved,
+                                                    onAddToPlaylistClick = onSavePlaylist?.let { save -> { save(pl) } }
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
 

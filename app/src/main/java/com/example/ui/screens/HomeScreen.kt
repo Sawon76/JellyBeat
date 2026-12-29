@@ -88,11 +88,16 @@ import com.example.data.repository.SuggestedPlaylist
 import com.example.model.Track
 import com.example.ui.HomeShelf
 import com.example.ui.HomeUiState
+import com.example.ui.components.ARTIST_CARD_DEFAULT_SIZE
+import com.example.ui.components.ArtistCard
 import com.example.ui.components.ExpressiveTopHeaderBar
+import com.example.ui.components.HorizontalMusicCard
 import com.example.ui.components.HomeArtistsRowSkeleton
 import com.example.ui.components.HomeDaylistCardSkeleton
 import com.example.ui.components.HomeMadeForYouSkeleton
 import com.example.ui.components.HomeTrackShelfSkeleton
+import com.example.ui.components.MUSIC_CARD_GAP
+import com.example.ui.components.MusicCard
 import com.example.ui.components.LiquidGlassFrostedSheet
 import com.example.ui.components.PlayingBarsIndicator
 import com.example.ui.components.PlaylistCoverBanner
@@ -446,81 +451,86 @@ fun HomeScreen(
             }
         }
 
-        // Made for you — Grouped Glass Cards (3 playlists per group, horizontally scrollable)
+        // Made for you — Unified 4:5 portrait MusicCards
         if (homeState.suggestedPlaylists.isNotEmpty() && (selectedMood == "All" || selectedMood == "Playlists")) {
             item {
-                val playlistGroups = remember(homeState.suggestedPlaylists) {
-                    homeState.suggestedPlaylists.chunked(3)
-                }
                 CleanSectionHeader(
                     title = "Made for you",
                     sidePad = sidePad
                 )
                 if (selectedMood == "Playlists") {
-                    MadeForYouGroupedCard(
-                        playlists = homeState.suggestedPlaylists,
-                        savedPlaylistNames = savedPlaylistNames,
-                        currentTrackId = playback.currentTrack?.id,
-                        isPlaying = playback.isPlaying,
-                        onOpen = { openedPlaylist = it },
-                        onPlay = { playlist ->
-                            val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
-                            if (isPlCurrent) {
-                                onTogglePlayPause()
-                            } else if (playlist.tracks.isNotEmpty()) {
-                                onPlayTrack(playlist.tracks.first(), playlist.tracks)
-                            }
-                        },
-                        onSave = onSaveSuggestedPlaylist,
+                    val cols = if (isTablet) 3 else 2
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = sidePad)
-                    )
-                } else if (playlistGroups.size == 1) {
-                    MadeForYouGroupedCard(
-                        playlists = playlistGroups.first(),
-                        savedPlaylistNames = savedPlaylistNames,
-                        currentTrackId = playback.currentTrack?.id,
-                        isPlaying = playback.isPlaying,
-                        onOpen = { openedPlaylist = it },
-                        onPlay = { playlist ->
-                            val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
-                            if (isPlCurrent) {
-                                onTogglePlayPause()
-                            } else if (playlist.tracks.isNotEmpty()) {
-                                onPlayTrack(playlist.tracks.first(), playlist.tracks)
+                            .padding(horizontal = sidePad),
+                        verticalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
+                    ) {
+                        homeState.suggestedPlaylists.chunked(cols).forEach { rowPlaylists ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
+                            ) {
+                                rowPlaylists.forEach { playlist ->
+                                    val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
+                                    val isSaved = playlist.title.lowercase(Locale.ROOT) in savedPlaylistNames
+                                    val collageUrls = playlist.tracks.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4)
+                                    val art = collageUrls.firstOrNull().orEmpty()
+                                    MusicCard(
+                                        title = playlist.title,
+                                        subtitle = "${playlist.tracks.size} songs",
+                                        artworkUrl = art,
+                                        collageArtworkUrls = collageUrls,
+                                        isPlaying = isPlCurrent && playback.isPlaying,
+                                        onClick = { openedPlaylist = playlist },
+                                        onPlayClick = if (playlist.tracks.isNotEmpty()) {
+                                            {
+                                                if (isPlCurrent) onTogglePlayPause()
+                                                else onPlayTrack(playlist.tracks.first(), playlist.tracks)
+                                            }
+                                        } else null,
+                                        isPlaylistAdded = isSaved,
+                                        onAddToPlaylistClick = { onSaveSuggestedPlaylist(playlist) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("suggested_playlist_${playlist.id}")
+                                    )
+                                }
+                                repeat(cols - rowPlaylists.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
-                        },
-                        onSave = onSaveSuggestedPlaylist,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = sidePad)
-                    )
+                        }
+                    }
                 } else {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = sidePad),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
                     ) {
                         items(
-                            items = playlistGroups,
-                            key = { group -> "mfy_group_${group.first().id}" }
-                        ) { group ->
-                            MadeForYouGroupedCard(
-                                playlists = group,
-                                savedPlaylistNames = savedPlaylistNames,
-                                currentTrackId = playback.currentTrack?.id,
-                                isPlaying = playback.isPlaying,
-                                onOpen = { openedPlaylist = it },
-                                onPlay = { playlist ->
-                                    val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
-                                    if (isPlCurrent) {
-                                        onTogglePlayPause()
-                                    } else if (playlist.tracks.isNotEmpty()) {
-                                        onPlayTrack(playlist.tracks.first(), playlist.tracks)
+                            items = homeState.suggestedPlaylists,
+                            key = { "mfy_card_${it.id}" }
+                        ) { playlist ->
+                            val isPlCurrent = playlist.tracks.any { it.id == playback.currentTrack?.id }
+                            val isSaved = playlist.title.lowercase(Locale.ROOT) in savedPlaylistNames
+                            val collageUrls = playlist.tracks.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4)
+                            val art = collageUrls.firstOrNull().orEmpty()
+                            HorizontalMusicCard(
+                                title = playlist.title,
+                                subtitle = "${playlist.tracks.size} songs",
+                                artworkUrl = art,
+                                collageArtworkUrls = collageUrls,
+                                isPlaying = isPlCurrent && playback.isPlaying,
+                                onClick = { openedPlaylist = playlist },
+                                onPlayClick = if (playlist.tracks.isNotEmpty()) {
+                                    {
+                                        if (isPlCurrent) onTogglePlayPause()
+                                        else onPlayTrack(playlist.tracks.first(), playlist.tracks)
                                     }
-                                },
-                                onSave = onSaveSuggestedPlaylist,
-                                modifier = Modifier.width(madeForYouGroupWidth)
+                                } else null,
+                                isPlaylistAdded = isSaved,
+                                onAddToPlaylistClick = { onSaveSuggestedPlaylist(playlist) },
+                                modifier = Modifier.testTag("suggested_playlist_${playlist.id}")
                             )
                         }
                     }
@@ -529,7 +539,7 @@ fun HomeScreen(
             }
         }
 
-        // Your favorite artists — Circular Portraits Row
+        // Your favorite artists — Unified 4:5 portrait MusicCards
         if (settings.favoriteArtists.isNotEmpty() && (selectedMood == "All" || selectedMood == "Artists")) {
             item {
                 CleanSectionHeader(
@@ -538,7 +548,7 @@ fun HomeScreen(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = sidePad),
-                    horizontalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
                 ) {
                     items(settings.favoriteArtists, key = { "fav_artist_${it.lowercase(Locale.ROOT)}" }) { artistName ->
                         val resolvedAvatar = artistAvatars[artistName.lowercase(Locale.ROOT)].orEmpty()
@@ -553,11 +563,11 @@ fun HomeScreen(
                                     .orEmpty()
                             }
                         }
-                        ArtistCircleItem(
-                            artistName = artistName,
+                        ArtistCard(
+                            name = artistName,
                             artworkUrl = fallbackArtwork,
-                            avatarSize = artistAvatarSize,
-                            onClick = { onPlayArtist(artistName) }
+                            onClick = { onPlayArtist(artistName) },
+                            modifier = Modifier.width(ARTIST_CARD_DEFAULT_SIZE)
                         )
                     }
                 }
@@ -574,15 +584,23 @@ fun HomeScreen(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = sidePad),
-                    horizontalArrangement = Arrangement.spacedBy(if (isTablet) 16.dp else 14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
                 ) {
                     items(recentTracks.take(12), key = { "recent_${it.id}" }) { track ->
-                        TrackSquareCard(
-                            track = track,
-                            isCurrent = playback.currentTrack?.id == track.id,
-                            isPlaying = playback.isPlaying,
-                            cardSize = trackCardSize,
-                            onClick = { onPlayTrack(track, recentTracks) }
+                        val isCurrent = playback.currentTrack?.id == track.id
+                        HorizontalMusicCard(
+                            title = track.title,
+                            subtitle = track.artist,
+                            artworkUrl = track.artworkUrl,
+                            isPlaying = isCurrent && playback.isPlaying,
+                            isLiked = track.id in likedTrackIds,
+                            onToggleLike = { onToggleLike(track) },
+                            onClick = {
+                                if (isCurrent) onTogglePlayPause() else onPlayTrack(track, recentTracks)
+                            },
+                            onPlayClick = {
+                                if (isCurrent) onTogglePlayPause() else onPlayTrack(track, recentTracks)
+                            }
                         )
                     }
                 }
@@ -674,19 +692,27 @@ fun HomeScreen(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = sidePad),
-                    horizontalArrangement = Arrangement.spacedBy(if (isTablet) 16.dp else 14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
                 ) {
                     items(
                         items = shelf.tracks,
                         key = { "${shelf.title}_${it.id}" },
-                        contentType = { "track_square_card" }
+                        contentType = { "music_card" }
                     ) { track ->
-                        TrackSquareCard(
-                            track = track,
-                            isCurrent = playback.currentTrack?.id == track.id,
-                            isPlaying = playback.isPlaying,
-                            cardSize = trackCardSize,
-                            onClick = { onPlayTrack(track, shelf.tracks) }
+                        val isCurrent = playback.currentTrack?.id == track.id
+                        HorizontalMusicCard(
+                            title = track.title,
+                            subtitle = track.artist,
+                            artworkUrl = track.artworkUrl,
+                            isPlaying = isCurrent && playback.isPlaying,
+                            isLiked = track.id in likedTrackIds,
+                            onToggleLike = { onToggleLike(track) },
+                            onClick = {
+                                if (isCurrent) onTogglePlayPause() else onPlayTrack(track, shelf.tracks)
+                            },
+                            onPlayClick = {
+                                if (isCurrent) onTogglePlayPause() else onPlayTrack(track, shelf.tracks)
+                            }
                         )
                     }
                 }

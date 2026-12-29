@@ -22,7 +22,8 @@ data class Track(
     val releaseYear: String = "",
     val language: TrackLanguage = TrackLanguage.UNKNOWN,
     val languageConfidence: Float = 0f,
-    val languageSource: LanguageSource = LanguageSource.NONE
+    val languageSource: LanguageSource = LanguageSource.NONE,
+    val unavailableOnDevice: Boolean = false
 ) {
     /** YouTube videoId for catalog tracks (`yt_<id>`), or empty when unknown (e.g. legacy/local tracks). */
     fun youtubeVideoId(): String {
@@ -50,15 +51,46 @@ enum class RepeatMode(val label: String) {
     ONE("One")
 }
 
-enum class EqPreset(val id: String, val label: String, val gainsMb: List<Int>) {
-    FLAT("flat", "Flat", listOf(0, 0, 0, 0, 0)),
-    BASS_BOOST("bass", "Bass Boost", listOf(600, 400, 0, 100, 200)),
-    VOCAL("vocal", "Vocal Clarity", listOf(-200, 100, 500, 400, 100)),
-    ELECTRONIC("electronic", "Electronic", listOf(500, 200, -100, 300, 500)),
-    ROCK("rock", "Rock", listOf(400, 200, -150, 250, 450)),
-    ACOUSTIC("acoustic", "Acoustic", listOf(200, 300, 200, 350, 200)),
-    LATE_NIGHT("night", "Late Night", listOf(350, 150, 0, -100, -200)),
-    CUSTOM("custom", "Custom", listOf(0, 0, 0, 0, 0));
+enum class EqPreset(val id: String) {
+    // Flat first, existing presets next
+    FLAT("flat"),
+    BASS_BOOST("bass"),
+    VOCAL("vocal"),
+    ELECTRONIC("electronic"),
+    ROCK("rock"),
+    ACOUSTIC("acoustic"),
+    LATE_NIGHT("night"),
+    // Genre
+    POP("pop"),
+    HIP_HOP("hip_hop"),
+    RNB("rnb"),
+    DANCE("dance"),
+    METAL("metal"),
+    JAZZ("jazz"),
+    CLASSICAL("classical"),
+    COUNTRY("country"),
+    LATIN("latin"),
+    REGGAE("reggae"),
+    PIANO("piano"),
+    // Sound shaping
+    WARM("warm"),
+    TREBLE_BOOST("treble_boost"),
+    BASS_REDUCER("bass_reducer"),
+    TREBLE_REDUCER("treble_reducer"),
+    // Voice and situation
+    LOUDNESS("loudness"),
+    SMALL_SPEAKERS("small_speakers"),
+    // Custom always last
+    CUSTOM("custom");
+
+    private val def: com.example.audio.EqPresetDefinition
+        get() = com.example.audio.EqPresets.DEFINITIONS_BY_ID.getValue(id)
+
+    val label: String get() = def.name
+    val description: String get() = def.description
+    val category: com.example.audio.EqPresetCategory get() = def.category
+    val gainsDb: List<Double> get() = def.gainsDb
+    val gainsMb: List<Int> get() = com.example.audio.EqPresets.dbToMb(def.gainsDb)
 
     companion object {
         fun fromId(id: String): EqPreset = entries.firstOrNull { it.id == id } ?: FLAT

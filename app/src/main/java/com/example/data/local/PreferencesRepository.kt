@@ -46,6 +46,8 @@ data class UserSettings(
     val eqEnabled: Boolean = false,
     val eqPreset: EqPreset = EqPreset.FLAT,
     val eqBandGainsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    val eqCustomBandGainsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    val extraBassPercent: Int = 0,
     val bassBoostStrength: Int = 0,
     val lyricsOffsetMs: Int = 0,
     val lastNotifiedUpdateVersionCode: Int = 0,
@@ -102,6 +104,8 @@ class PreferencesRepository(private val context: Context) {
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_PRESET = stringPreferencesKey("eq_preset")
         val EQ_BANDS = stringPreferencesKey("eq_bands")
+        val EQ_CUSTOM_BANDS = stringPreferencesKey("eq_custom_bands")
+        val EXTRA_BASS_PERCENT = intPreferencesKey("extra_bass_percent")
         val BASS_BOOST = intPreferencesKey("bass_boost")
         val LYRICS_OFFSET = intPreferencesKey("lyrics_offset")
         val LAST_NOTIFIED_UPDATE_VERSION = intPreferencesKey("last_notified_update_version")
@@ -156,6 +160,17 @@ class PreferencesRepository(private val context: Context) {
             ?.mapNotNull { it.toIntOrNull() }
             ?.takeIf { it.size == 5 }
             ?: listOf(0, 0, 0, 0, 0)
+        val customBandList = prefs[Keys.EQ_CUSTOM_BANDS]
+            ?.split(",")
+            ?.mapNotNull { it.toIntOrNull() }
+            ?.takeIf { it.size == 5 }
+            ?: if (prefs[Keys.EQ_PRESET] == EqPreset.CUSTOM.id) bandList else listOf(0, 0, 0, 0, 0)
+        val resolvedPreset = EqPreset.fromId(prefs[Keys.EQ_PRESET] ?: EqPreset.FLAT.id)
+        val effectiveBandList = if (resolvedPreset == EqPreset.CUSTOM) {
+            customBandList
+        } else {
+            resolvedPreset.gainsMb
+        }
 
         UserSettings(
             themePreset = ShadeThemePreset.fromId(prefs[Keys.THEME] ?: ShadeThemePreset.CALM.id),
@@ -165,8 +180,12 @@ class PreferencesRepository(private val context: Context) {
             autoplayRadio = prefs[Keys.AUTOPLAY_RADIO] ?: true,
             playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
             eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
-            eqPreset = EqPreset.fromId(prefs[Keys.EQ_PRESET] ?: EqPreset.FLAT.id),
-            eqBandGainsMb = bandList,
+            eqPreset = resolvedPreset,
+            eqBandGainsMb = effectiveBandList,
+            eqCustomBandGainsMb = customBandList,
+            extraBassPercent = com.example.audio.ParametricEqDsp.quantizeExtraBassPercent(
+                prefs[Keys.EXTRA_BASS_PERCENT] ?: 0
+            ),
             bassBoostStrength = prefs[Keys.BASS_BOOST] ?: 0,
             lyricsOffsetMs = prefs[Keys.LYRICS_OFFSET] ?: 0,
             lastNotifiedUpdateVersionCode = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION] ?: 0,
@@ -387,17 +406,33 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setEqPreset(preset: EqPreset) {
         context.shadeDataStore.edit {
             it[Keys.EQ_PRESET] = preset.id
-            if (preset != EqPreset.CUSTOM) {
+            if (preset == EqPreset.CUSTOM) {
+                val savedCustom = it[Keys.EQ_CUSTOM_BANDS]
+                if (!savedCustom.isNullOrBlank()) {
+                    it[Keys.EQ_BANDS] = savedCustom
+                }
+            } else {
+                // Keep Keys.EQ_CUSTOM_BANDS untouched so Flat / Reset never erases Custom
                 it[Keys.EQ_BANDS] = preset.gainsMb.joinToString(",")
             }
         }
     }
 
     suspend fun setEqBandGains(gainsMb: List<Int>) {
+        val quantized = com.example.audio.EqPresets.dbToMb(
+            com.example.audio.EqPresets.mbToDb(gainsMb).toList()
+        )
+        val encoded = quantized.joinToString(",")
         context.shadeDataStore.edit {
             it[Keys.EQ_PRESET] = EqPreset.CUSTOM.id
-            it[Keys.EQ_BANDS] = gainsMb.joinToString(",")
+            it[Keys.EQ_BANDS] = encoded
+            it[Keys.EQ_CUSTOM_BANDS] = encoded
         }
+    }
+
+    suspend fun setExtraBassPercent(percent: Int) {
+        val quantized = com.example.audio.ParametricEqDsp.quantizeExtraBassPercent(percent)
+        context.shadeDataStore.edit { it[Keys.EXTRA_BASS_PERCENT] = quantized }
     }
 
     suspend fun setBassBoost(strength: Int) {
@@ -630,6 +665,96 @@ class PreferencesRepository(private val context: Context) {
                 ?.filter { it.isNotEmpty() && !it.equals(target, ignoreCase = true) }
                 ?: emptyList()
             prefs[Keys.FAVORITE_ARTISTS] = updated.joinToString("||")
+        }
+    }
+
+    /**
+     * Applies cloud-synced user preferences atomically into DataStore without touching
+     * device-local keys (downloaded track IDs, Listen Together room state, update notices).
+     */
+    suspend fun applySyncedSettings(
+        synced: UserSettings,
+        dislikedIds: Set<String>,
+        dislikedMeta: Map<String, DislikedTrackInfo>
+    ) {
+        context.shadeDataStore.edit { prefs ->
+            prefs[Keys.THEME] = synced.themePreset.id
+            prefs[Keys.ACCENT] = synced.accentPreset.id
+            prefs[Keys.PRIVATE_SESSION] = synced.privateSession
+            prefs[Keys.SKIP_EXPLICIT] = synced.skipExplicit
+            prefs[Keys.AUTOPLAY_RADIO] = synced.autoplayRadio
+            prefs[Keys.PLAYBACK_SPEED] = synced.playbackSpeed
+            prefs[Keys.EQ_ENABLED] = synced.eqEnabled
+            prefs[Keys.EQ_PRESET] = synced.eqPreset.id
+            prefs[Keys.EQ_BANDS] = synced.eqBandGainsMb.joinToString(",")
+            prefs[Keys.EQ_CUSTOM_BANDS] = synced.eqCustomBandGainsMb.joinToString(",")
+            prefs[Keys.EXTRA_BASS_PERCENT] = synced.extraBassPercent
+            prefs[Keys.BASS_BOOST] = synced.bassBoostStrength
+            prefs[Keys.LYRICS_OFFSET] = synced.lyricsOffsetMs
+            prefs[Keys.SKIP_SPONSOR_SEGMENTS] = synced.skipSponsorSegments
+            prefs[Keys.FAVORITE_ARTISTS] = synced.favoriteArtists
+                .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+                .joinToString("||")
+            prefs[Keys.PREFERRED_LANGUAGES] = synced.preferredLanguages
+                .filter { it != TrackLanguage.UNKNOWN }.distinct()
+                .joinToString(",") { it.code }
+            if (synced.artistOnboardingCompleted) {
+                prefs[Keys.ARTIST_ONBOARDING_COMPLETED] = true
+            }
+            if (synced.userName.isNotBlank()) {
+                prefs[Keys.USER_NAME] = synced.userName.trim()
+            }
+            prefs[Keys.STREAMING_QUALITY] = synced.streamingQuality
+            prefs[Keys.DATA_SAVER_ENABLED] = synced.dataSaverEnabled
+            prefs[Keys.LOUDNESS_NORM_MODE] = synced.loudnessNormMode
+            prefs[Keys.LOUDNESS_TARGET_LEVEL] = synced.loudnessTargetLevel
+            prefs[Keys.LOUDNESS_PRE_ANALYZE_NEXT] = synced.loudnessPreAnalyzeNext
+            prefs[Keys.PAUSE_ON_UNPLUG] = synced.pauseOnHeadphonesUnplugged
+            prefs[Keys.BT_AUTO_RESUME] = synced.autoResumeOnBluetoothReconnect
+            prefs[Keys.HEADSET_LONG_PRESS] = synced.headsetLongPressAction
+            prefs[Keys.HIDE_LOCK_SCREEN_DETAILS] = synced.hideLockScreenDetails
+            prefs[Keys.PAUSE_ON_OTHER_APP_AUDIO] = synced.pauseOnOtherAppAudio
+            prefs[Keys.DUCK_ON_NOTIFICATIONS] = synced.duckOnNotifications
+            prefs[Keys.RESUME_ON_WIRED_CONNECT] = synced.resumeOnWiredConnect
+            prefs[Keys.BT_AUTO_RESUME_SAME_DEVICE] = synced.btAutoResumeSameDeviceOnly
+            prefs[Keys.BT_AUTO_RESUME_WINDOW_MIN] = synced.btAutoResumeWindowMin.coerceIn(1, 60)
+            prefs[Keys.RESUME_AFTER_CALLS] = synced.resumeAfterCalls
+            prefs[Keys.SAVE_SEARCH_HISTORY] = synced.saveSearchHistory
+            prefs[Keys.PLAY_SEARCH_FROM_RESULTS] = synced.playSearchFromResults
+            prefs[Keys.HIDE_SHORT_SONGS_ENABLED] = synced.hideShortSongsEnabled
+            prefs[Keys.MIN_SONG_DURATION_MS] = synced.minSongDurationMs.coerceAtLeast(1_000L)
+            prefs[Keys.SMART_SLEEP_LAST_MINUTES] = synced.smartSleepLastMinutes
+            prefs[Keys.BLOCKED_SMART_TRACK_IDS] = dislikedIds.joinToString(",")
+            val metaRoot = JSONObject()
+            dislikedMeta.forEach { (id, info) ->
+                metaRoot.put(
+                    id,
+                    JSONObject().apply {
+                        put("t", info.title)
+                        put("a", info.artist)
+                        put("u", info.artworkUrl)
+                    }
+                )
+            }
+            prefs[Keys.DISLIKED_TRACKS_META] = metaRoot.toString()
+        }
+    }
+
+    /**
+     * Clears account-scoped preferences on sign-out / account deletion so a subsequent account
+     * never inherits the previous user's taste, artists, disliked tracks, or profile settings.
+     * Local download state and device-specific flags remain untouched.
+     */
+    suspend fun resetAccountScopedSettings() {
+        context.shadeDataStore.edit { prefs ->
+            prefs.remove(Keys.FAVORITE_ARTISTS)
+            prefs.remove(Keys.PREFERRED_LANGUAGES)
+            prefs.remove(Keys.BLOCKED_SMART_TRACK_IDS)
+            prefs.remove(Keys.DISLIKED_TRACKS_META)
+            prefs.remove(Keys.PINNED_SMART_TRACK_IDS)
+            prefs.remove(Keys.USER_NAME)
+            prefs.remove(Keys.FIRST_PLAY_TIMESTAMP_MS)
+            prefs.remove(Keys.LAST_SUGGESTED_DAY_KEY)
         }
     }
 

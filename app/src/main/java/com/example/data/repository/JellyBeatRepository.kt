@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import com.example.audio.ShortSongFilter
+import com.example.cloud.CloudSyncManager
+import com.example.cloud.CloudSyncMerger
+import com.example.cloud.TrackIdentity
 import com.example.data.local.BlockedArtistEntity
 import com.example.data.local.CachedAutoPlaylist
 import com.example.data.local.GeneratedPlaylistCacheStore
@@ -21,6 +24,8 @@ import com.example.data.local.SearchHistoryStore
 import com.example.data.local.SmartPlaylistConfig
 import com.example.data.local.SmartPlaylistStore
 import com.example.data.local.ShadeDao
+import com.example.data.local.SyncTombstoneEntity
+import com.example.data.local.SyncTombstoneTypes
 import com.example.data.local.TrackMetadataEntity
 import com.example.data.local.UserSettings
 import com.example.data.local.toLanguageClassification
@@ -40,6 +45,7 @@ import com.example.security.InputSanitizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -105,9 +111,14 @@ class ShadeRepository(
     private val searchHistoryStore = SearchHistoryStore(context)
     private val metadataEnricher = TrackMetadataEnricher(dao)
     private val generatedPlaylistCache = GeneratedPlaylistCacheStore(context)
+    private val cloudSync = CloudSyncManager.getInstance(context)
 
-    val likedTracks: Flow<List<Track>> = dao.observeLikedTracks()
-        .map { list -> list.map { it.toTrack() } }
+    val likedTracks: Flow<List<Track>> = combine(
+        dao.observeLikedTracks(),
+        dao.observeLocalFiles()
+    ) { liked, localFiles ->
+        liked.map { TrackIdentity.resolveTrackForDevice(it.toTrack(), localFiles) }
+    }
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
 
@@ -119,10 +130,14 @@ class ShadeRepository(
     val playlists: Flow<List<PlaylistEntity>> = dao.observePlaylists()
         .distinctUntilChanged()
 
-    val allPlaylistTracks: Flow<Map<Long, List<Track>>> = dao.observeAllPlaylistTracks()
-        .map { rows ->
-            rows.groupBy { it.playlistId }.mapValues { (_, list) -> list.map { it.toTrack() } }
+    val allPlaylistTracks: Flow<Map<Long, List<Track>>> = combine(
+        dao.observeAllPlaylistTracks(),
+        dao.observeLocalFiles()
+    ) { rows, localFiles ->
+        rows.groupBy { it.playlistId }.mapValues { (_, list) ->
+            list.map { TrackIdentity.resolveTrackForDevice(it.toTrack(), localFiles) }
         }
+    }
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
 
@@ -172,8 +187,11 @@ class ShadeRepository(
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
 
-    val listeningStats: Flow<ListeningStatsSummary> = dao.observePlayHistory().map { history ->
-        if (history.isEmpty()) return@map ListeningStatsSummary()
+    val listeningStats: Flow<ListeningStatsSummary> = combine(
+        dao.observePlayHistory(),
+        cloudSync.allInstallStats
+    ) { history, installDocs ->
+        if (history.isEmpty() && installDocs.isEmpty()) return@combine ListeningStatsSummary()
 
         fun buildWindow(entries: List<PlayHistoryEntity>): ListeningStatsWindow {
             if (entries.isEmpty()) return ListeningStatsWindow()
@@ -230,7 +248,44 @@ class ShadeRepository(
         val sevenDaysAgo = now - 7L * 24L * 60L * 60L * 1000L
         val thirtyDaysAgo = now - 30L * 24L * 60L * 60L * 1000L
 
-        val allWindow = buildWindow(history)
+        val localAllWindow = buildWindow(history)
+        val allWindow = if (installDocs.isNotEmpty()) {
+            val agg = CloudSyncMerger.aggregateInstallStats(installDocs)
+            if (agg.totalPlays >= localAllWindow.totalPlays) {
+                val topTracks = agg.trackCounts.entries
+                    .sortedByDescending { it.value }
+                    .take(8)
+                    .mapNotNull { (id, count) ->
+                        val meta = agg.trackMeta[id] ?: return@mapNotNull null
+                        TrackStat(meta.toTrack(), count)
+                    }
+                val topArtists = agg.artistCounts.entries
+                    .sortedByDescending { it.value }
+                    .take(6)
+                    .map { (artist, count) ->
+                        val mins = ((agg.artistMs[artist] ?: 0L) / 60_000L).toInt().coerceAtLeast(1)
+                        ArtistStat(artist = artist, playCount = count, totalMinutes = mins)
+                    }
+                val hourMins = List(24) { idx ->
+                    val c = agg.hourlyPlays.getOrElse(idx) { 0 }
+                    if (c == 0) 0 else ((agg.hourlyMs.getOrElse(idx) { 0L } + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+                }
+                ListeningStatsWindow(
+                    totalPlays = agg.totalPlays,
+                    totalMinutes = (agg.totalPlayedMs / 60_000L).toInt().coerceAtLeast(1),
+                    uniqueArtists = agg.artistCounts.keys.map { it.lowercase() }.distinct().size,
+                    topTracks = topTracks,
+                    topArtists = topArtists,
+                    hourlyActivity = agg.hourlyPlays,
+                    hourlyMinutes = hourMins
+                )
+            } else {
+                localAllWindow
+            }
+        } else {
+            localAllWindow
+        }
+
         val todayWindow = buildWindow(history.filter { it.playedAt >= startOfTodayMillis })
         val sevenWindow = buildWindow(history.filter { it.playedAt >= sevenDaysAgo })
         val thirtyWindow = buildWindow(history.filter { it.playedAt >= thirtyDaysAgo })
@@ -859,17 +914,33 @@ class ShadeRepository(
     }
 
     suspend fun toggleLike(track: Track, isCurrentlyLiked: Boolean) {
+        val now = System.currentTimeMillis()
+        val canonicalId = TrackIdentity.canonicalId(track)
         if (isCurrentlyLiked) {
             dao.deleteLikedTrack(track.id)
+            if (canonicalId != track.id) dao.deleteLikedTrack(canonicalId)
+            dao.upsertTombstone(
+                SyncTombstoneEntity(
+                    entityType = SyncTombstoneTypes.LIKE,
+                    entityId = canonicalId,
+                    deletedAt = now
+                )
+            )
         } else {
-            dao.insertLikedTrack(track.toLikedEntity())
+            dao.deleteTombstone(SyncTombstoneTypes.LIKE, canonicalId)
+            dao.insertLikedTrack(track.toLikedEntity().copy(likedAt = now, updatedAt = now))
         }
+        cloudSync.markLikesDirty()
     }
 
     suspend fun createPlaylist(name: String, description: String = ""): Long {
         val cleanName = InputSanitizer.sanitizeText(name, maxLength = 80, fallback = "Playlist")
         val cleanDesc = InputSanitizer.sanitizeText(description, maxLength = 240, fallback = "")
-        return dao.insertPlaylist(PlaylistEntity(name = cleanName, description = cleanDesc))
+        val now = System.currentTimeMillis()
+        val entity = PlaylistEntity(name = cleanName, description = cleanDesc, createdAt = now, updatedAt = now)
+        val id = dao.insertPlaylist(entity)
+        cloudSync.markPlaylistDirty(entity.syncId)
+        return id
     }
 
     suspend fun getAllPlayEventsSnapshot(): List<PlayEngagementEvent> = withContext(Dispatchers.IO) {
@@ -902,19 +973,37 @@ class ShadeRepository(
                     genre = track.genre,
                     codecBadge = track.codecBadge,
                     bitrateKbps = track.bitrateKbps,
-                    addedAt = baseTime - idx.toLong()
+                    addedAt = baseTime - idx.toLong(),
+                    position = idx
                 )
             )
         }
+        dao.touchPlaylistUpdatedAt(playlistId, baseTime)
+        dao.getPlaylistById(playlistId)?.let { cloudSync.markPlaylistDirty(it.syncId) }
     }
 
     suspend fun deletePlaylist(playlistId: Long) {
+        val existing = dao.getPlaylistById(playlistId)
+        val now = System.currentTimeMillis()
         dao.clearPlaylistTracks(playlistId)
         dao.deletePlaylist(playlistId)
         smartPlaylistStore.delete(playlistId)
+        if (existing != null) {
+            dao.upsertTombstone(
+                SyncTombstoneEntity(
+                    entityType = SyncTombstoneTypes.PLAYLIST,
+                    entityId = existing.syncId,
+                    deletedAt = now
+                )
+            )
+            cloudSync.markPlaylistDirty(existing.syncId)
+        }
     }
 
     suspend fun addTrackToPlaylist(playlistId: Long, track: Track) {
+        val now = System.currentTimeMillis()
+        val currentTracks = dao.getPlaylistTracksSnapshot(playlistId)
+        val nextPos = (currentTracks.maxOfOrNull { it.position } ?: -1) + 1
         dao.insertPlaylistTrack(
             PlaylistTrackEntity(
                 playlistId = playlistId,
@@ -928,13 +1017,20 @@ class ShadeRepository(
                 source = track.source.name,
                 genre = track.genre,
                 codecBadge = track.codecBadge,
-                bitrateKbps = track.bitrateKbps
+                bitrateKbps = track.bitrateKbps,
+                addedAt = now,
+                position = nextPos
             )
         )
+        dao.touchPlaylistUpdatedAt(playlistId, now)
+        dao.getPlaylistById(playlistId)?.let { cloudSync.markPlaylistDirty(it.syncId) }
     }
 
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
+        val now = System.currentTimeMillis()
         dao.removePlaylistTrack(playlistId, trackId)
+        dao.touchPlaylistUpdatedAt(playlistId, now)
+        dao.getPlaylistById(playlistId)?.let { cloudSync.markPlaylistDirty(it.syncId) }
     }
 
     suspend fun importLocalAudioUris(uris: List<Uri>) {
@@ -956,7 +1052,9 @@ class ShadeRepository(
 
     suspend fun recordPlay(track: Track, privateSession: Boolean) {
         if (privateSession) return
+        val now = System.currentTimeMillis()
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val playedMs = if (track.durationMs > 0) track.durationMs else 180_000L
         dao.insertPlayHistory(
             PlayHistoryEntity(
                 trackId = track.id,
@@ -970,9 +1068,16 @@ class ShadeRepository(
                 genre = track.genre,
                 codecBadge = track.codecBadge,
                 bitrateKbps = track.bitrateKbps,
-                playedMs = if (track.durationMs > 0) track.durationMs else 180_000L,
+                playedMs = playedMs,
+                playedAt = now,
                 hourOfDay = hour
             )
+        )
+        cloudSync.recordPlayLocallyForSync(
+            track = track,
+            playedMs = playedMs,
+            playedAtMs = now,
+            hourOfDay = hour
         )
     }
 
@@ -984,10 +1089,39 @@ class ShadeRepository(
     suspend fun blockArtist(artist: String) {
         val clean = artist.trim()
         if (clean.isEmpty()) return
-        dao.insertBlockedArtist(BlockedArtistEntity(clean.lowercase(), clean))
+        val lower = clean.lowercase()
+        dao.deleteTombstone(SyncTombstoneTypes.BLOCKED_ARTIST, lower)
+        dao.insertBlockedArtist(BlockedArtistEntity(lower, clean))
+        cloudSync.markSettingsDirty()
     }
 
     suspend fun unblockArtist(artistLower: String) {
+        val now = System.currentTimeMillis()
         dao.removeBlockedArtist(artistLower)
+        dao.upsertTombstone(
+            SyncTombstoneEntity(
+                entityType = SyncTombstoneTypes.BLOCKED_ARTIST,
+                entityId = artistLower,
+                deletedAt = now
+            )
+        )
+        cloudSync.markSettingsDirty(now)
+    }
+
+    suspend fun markDislikedTrackRemoved(trackId: String) {
+        val now = System.currentTimeMillis()
+        dao.upsertTombstone(
+            SyncTombstoneEntity(
+                entityType = SyncTombstoneTypes.DISLIKED_TRACK,
+                entityId = trackId,
+                deletedAt = now
+            )
+        )
+        cloudSync.markSettingsDirty(now)
+    }
+
+    suspend fun markDislikedTrackAdded(trackId: String) {
+        dao.deleteTombstone(SyncTombstoneTypes.DISLIKED_TRACK, trackId)
+        cloudSync.markSettingsDirty()
     }
 }
