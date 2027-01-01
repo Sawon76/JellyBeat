@@ -107,6 +107,6 @@ object PcmMicRecorder {
             i += 2
         }
         val rms = sqrt(sumSq / sampleCount)
-        return (rms / 8000.0).toFloat().coerceIn(0f, 1f)
+        return (rms / 3200.0).toFloat().coerceIn(0f, 1f)
     }
 }

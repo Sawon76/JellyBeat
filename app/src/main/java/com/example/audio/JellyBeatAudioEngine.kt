@@ -329,6 +329,10 @@ class ShadeAudioEngine private constructor(
         onActiveSessionPlayerChanged = listener
     }
 
+    fun setSkipMemoryShuffleOrderer(orderer: ((List<QueueItem>) -> List<QueueItem>)?) {
+        queueManager.shuffleOrderer = orderer
+    }
+
     fun markTrackPlayable(trackId: String) {
         _unplayableTrackIds.update { it - trackId }
     }
@@ -582,7 +586,8 @@ class ShadeAudioEngine private constructor(
     @OptIn(UnstableApi::class)
     private fun createSafeRenderersFactory(
         masterProcessor: CleanMasterAudioProcessor,
-        eqProcessor: EqualizerAudioProcessor
+        eqProcessor: EqualizerAudioProcessor,
+        bandTap: AudioBandLevelTap
     ): DefaultRenderersFactory {
         val defaultAudioTrackProvider = DefaultAudioTrackProvider()
         val safeAudioTrackProvider = DefaultAudioSink.AudioTrackProvider { config, attrs, audioSessionId ->
@@ -608,7 +613,7 @@ class ShadeAudioEngine private constructor(
                     // Keep float output & audio offload disabled so our PCM EqualizerAudioProcessor always runs
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(masterProcessor, eqProcessor))
+                    .setAudioProcessors(arrayOf(masterProcessor, eqProcessor, bandTap.processor))
                     .setAudioTrackBufferSizeProvider(bufferSizeProvider)
                     .setAudioTrackProvider(safeAudioTrackProvider)
                     .build()
@@ -641,9 +646,10 @@ class ShadeAudioEngine private constructor(
     private fun createDeckPlayer(
         httpFactory: DefaultHttpDataSource.Factory,
         masterProcessor: CleanMasterAudioProcessor,
-        eqProcessor: EqualizerAudioProcessor
+        eqProcessor: EqualizerAudioProcessor,
+        bandTap: AudioBandLevelTap
     ): ExoPlayer {
-        return ExoPlayer.Builder(appContext, createSafeRenderersFactory(masterProcessor, eqProcessor))
+        return ExoPlayer.Builder(appContext, createSafeRenderersFactory(masterProcessor, eqProcessor, bandTap))
             .setMediaSourceFactory(DefaultMediaSourceFactory(createDeckDataSourceFactory(httpFactory)))
             .setLoadControl(createLoadControl())
             // Focus & BECOMING_NOISY are managed centrally by ShadeAudioEngine's AudioFocusStateMachine
@@ -660,7 +666,7 @@ class ShadeAudioEngine private constructor(
             }
     }
 
-    // Dual-Deck A/B Architecture with independent loudness & 5-band parametric EQ processors
+    // Dual-Deck A/B Architecture with independent loudness, 5-band parametric EQ & Living Cover band tap
     @OptIn(UnstableApi::class)
     private val masterProcessorA = CleanMasterAudioProcessor()
     @OptIn(UnstableApi::class)
@@ -669,9 +675,29 @@ class ShadeAudioEngine private constructor(
     private val eqProcessorA = EqualizerAudioProcessor()
     @OptIn(UnstableApi::class)
     private val eqProcessorB = EqualizerAudioProcessor()
-    private val playerA: ExoPlayer = createDeckPlayer(httpFactoryA, masterProcessorA, eqProcessorA)
-    private val playerB: ExoPlayer = createDeckPlayer(httpFactoryB, masterProcessorB, eqProcessorB)
+    @OptIn(UnstableApi::class)
+    private val bandTapA = AudioBandLevelTap()
+    @OptIn(UnstableApi::class)
+    private val bandTapB = AudioBandLevelTap()
+    private val playerA: ExoPlayer = createDeckPlayer(httpFactoryA, masterProcessorA, eqProcessorA, bandTapA)
+    private val playerB: ExoPlayer = createDeckPlayer(httpFactoryB, masterProcessorB, eqProcessorB, bandTapB)
     private var activeDeck: Int = 0
+
+    @OptIn(UnstableApi::class)
+    fun setAudioBandTapActive(active: Boolean) {
+        bandTapA.active = active
+        bandTapB.active = active
+        if (!active) {
+            bandTapA.resetLevels()
+            bandTapB.resetLevels()
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun readAudioBandLevels(): AudioBandLevels {
+        if (!_state.value.isPlaying) return AudioBandLevels()
+        return if (activeDeck == 0) bandTapA.readLevels() else bandTapB.readLevels()
+    }
 
     @OptIn(UnstableApi::class)
     private fun masterProcessorForDeck(deckIndex: Int): CleanMasterAudioProcessor =
@@ -698,6 +724,20 @@ class ShadeAudioEngine private constructor(
     private val lastPlaybackStore = LastPlaybackStore(appContext)
     private val queueManager = QueueManager()
     val queueState: StateFlow<QueueState> = queueManager.state
+
+    @Volatile
+    private var stepSyncSpeedRatio: Float = 1.0f
+
+    private val stepSyncManager: StepSyncManager = StepSyncManager(
+        context = appContext,
+        scope = scope,
+        onTargetPaceOrCandidatesUpdated = { syncStepSyncCandidatesAndReorder() },
+        onSpeedNudgeUpdated = { ratio ->
+            stepSyncSpeedRatio = ratio.coerceIn(0.95f, 1.05f)
+            applyEffectivePlaybackSpeed()
+        }
+    )
+    val stepSyncState: StateFlow<StepSyncUiState> = stepSyncManager.uiState
     private val shadeDao by lazy { ShadeDatabase.getInstance(appContext).shadeDao() }
     private var lastPlaybackPersistedAtMs: Long = 0L
     private var persistDebounceJob: Job? = null
@@ -842,7 +882,8 @@ class ShadeAudioEngine private constructor(
         // Not analyzed yet: start at neutral gain (0 dB) immediately without blocking playback
         processor.setNormalizationGainDb(0f, rampMs = 0L)
 
-        // For remote network streams without a tag, run a live 24s in-memory PCM estimate (zero extra downloads)
+        // For remote network streams without a tag, run a live 24s in-memory PCM estimate
+        // purely to populate LoudnessGainCache for future plays — never yank volume mid-song.
         if (track.source == TrackSource.MUSIC_CATALOG && activeProviderId != PROVIDER_OFFLINE_FILE) {
             val isStableId = track.id.startsWith("yt_")
             processor.startLiveStreamEstimate(track.id) { measuredTrackId, lufs, peak ->
@@ -853,17 +894,6 @@ class ShadeAudioEngine private constructor(
                     isStableSongId = isStableId,
                     isFinal = true
                 )
-                scope.launch {
-                    val snap = _state.value
-                    if (snap.currentTrack?.id == measuredTrackId && loudnessService.mode != LoudnessNormalizationMode.OFF) {
-                        val gain = loudnessService.computeGainDbForTrack(
-                            snap.currentTrack,
-                            snap.queue,
-                            snap.currentIndex
-                        ) ?: 0f
-                        masterProcessorForDeck(activeDeck).setNormalizationGainDb(gain, rampMs = 1_000L)
-                    }
-                }
             }
         }
     }
@@ -878,14 +908,161 @@ class ShadeAudioEngine private constructor(
             repeatMode = current.repeatMode,
             shuffleEnabled = current.shuffleEnabled,
             plannedShuffleNextIndex = plannedShuffleNextIndex,
-            onActiveTrackGainReady = { trackId, gainDb, _ ->
-                scope.launch {
-                    if (activeTrackId == trackId && loudnessService.mode != LoudnessNormalizationMode.OFF) {
-                        masterProcessorForDeck(activeDeck).setNormalizationGainDb(gainDb, rampMs = 1_000L)
+            onActiveTrackGainReady = { _, _, _ ->
+                // Upcoming tracks are pre-analyzed and cached so normalization applies
+                // cleanly from 0:00 at track start without mid-song volume drift.
+            }
+        )
+        if (stepSyncManager.isEnabled()) {
+            syncStepSyncCandidatesAndReorder()
+        }
+    }
+
+    fun setStepSyncEnabled(enabled: Boolean): Boolean {
+        val active = stepSyncManager.setEnabled(enabled)
+        if (active) {
+            stepSyncManager.onCurrentTrackChanged(_state.value.currentTrack)
+            attachLiveBpmTapIfNeeded(activeDeck, _state.value.currentTrack)
+            syncStepSyncCandidatesAndReorder()
+        } else {
+            masterProcessorA.cancelLiveBpmEstimate()
+            masterProcessorB.cancelLiveBpmEstimate()
+        }
+        return active
+    }
+
+    fun reportStepSyncPermissionDenied() {
+        stepSyncManager.reportPermissionDenied()
+    }
+
+    fun clearStepSyncStatusMessage() {
+        stepSyncManager.clearStatusMessage()
+    }
+
+    fun setStepSyncSpeedNudgeEnabled(enabled: Boolean) {
+        stepSyncManager.setSpeedNudgeEnabled(enabled)
+    }
+
+    fun setStepSyncPlaylistSource(playlistId: Long?, playlistName: String?, tracks: List<Track>) {
+        stepSyncManager.setPlaylistSource(playlistId, playlistName, tracks)
+    }
+
+    fun clearBpmCache() {
+        stepSyncManager.tempoService.clearCache()
+    }
+
+    fun getBpmCacheStats(): Pair<Int, Long> = stepSyncManager.tempoService.getCacheStats()
+
+    @OptIn(UnstableApi::class)
+    private fun attachLiveBpmTapIfNeeded(deckIndex: Int, track: Track?) {
+        val processor = masterProcessorForDeck(deckIndex)
+        if (!stepSyncManager.isEnabled() || track == null) {
+            processor.cancelLiveBpmEstimate()
+            return
+        }
+        val cached = stepSyncManager.tempoService.getCachedBpm(track.id)
+        if (cached != null) {
+            processor.cancelLiveBpmEstimate()
+            stepSyncManager.onCurrentTrackChanged(track)
+            return
+        }
+        processor.startLiveBpmEstimate(track.id) { measuredTrackId, bpm ->
+            scope.launch {
+                stepSyncManager.onTrackBpmDiscovered(measuredTrackId, bpm)
+            }
+        }
+    }
+
+    private fun syncStepSyncCandidatesAndReorder() {
+        if (!stepSyncManager.isEnabled()) return
+        val qState = queueManager.currentState()
+        val currentTrack = qState.currentTrack
+        val currentIdx = qState.currentIndex
+
+        val playlistCandidates = stepSyncManager.getPlaylistCandidates()
+            .filter { it.id != currentTrack?.id }
+        val upcomingQueueTracks = qState.upcomingItems.map { it.track }
+
+        // Analyze only the next few candidate songs (never the whole library)
+        val candidatesToAnalyze = buildList {
+            if (currentTrack != null && stepSyncManager.tempoService.getCachedBpm(currentTrack.id) == null) {
+                add(currentTrack)
+            }
+            if (playlistCandidates.isNotEmpty()) {
+                addAll(playlistCandidates.take(TempoAnalyzerService.MAX_CANDIDATES))
+            } else {
+                addAll(upcomingQueueTracks.take(TempoAnalyzerService.MAX_CANDIDATES))
+            }
+        }
+
+        stepSyncManager.tempoService.analyzeCandidates(
+            candidates = candidatesToAnalyze,
+            resolveRemoteStreamUrl = { candidate ->
+                val cachedStream = prefetchedStreams[candidate.id]
+                    ?.takeIf { System.currentTimeMillis() - it.resolvedAtMs <= PREFETCH_TTL_MS }
+                if (cachedStream != null) {
+                    cachedStream.streamUrl to cachedStream.headers
+                } else {
+                    runCatching {
+                        streamRouter.resolveNextStream(
+                            track = candidate,
+                            skipProviders = emptySet(),
+                            targetMaxBitrateKbps = 72,
+                            onTryingAnotherSource = {}
+                        )
+                    }.getOrNull()?.let { resolved ->
+                        resolved.streamUrl to resolved.headers
                     }
+                }
+            },
+            onBpmReady = { trackId, bpm ->
+                scope.launch {
+                    stepSyncManager.onTrackBpmDiscovered(trackId, bpm)
                 }
             }
         )
+
+        val targetPace = stepSyncManager.getCurrentTargetPace() ?: return
+        if (isCrossfading || currentIdx !in qState.items.indices) return
+
+        // Reorder ONLY upcoming tracks — never cut or touch currentIndex
+        if (playlistCandidates.isNotEmpty()) {
+            val best = StepSyncTrackSelector.selectBestUpcoming(
+                upcomingTracks = playlistCandidates,
+                bpmProvider = { stepSyncManager.tempoService.getCachedBpm(it) },
+                targetPaceSpm = targetPace
+            ) ?: return
+
+            val nextTrackId = qState.items.getOrNull(currentIdx + 1)?.track?.id
+            if (nextTrackId == best.track.id) return
+
+            val existingUpcomingIdx = qState.upcomingItems.indexOfFirst { it.track.id == best.track.id }
+            if (existingUpcomingIdx > 0) {
+                reorderQueueItem(currentIdx + 1 + existingUpcomingIdx, currentIdx + 1)
+            } else if (existingUpcomingIdx < 0) {
+                playNextInQueue(best.track)
+            }
+        } else if (upcomingQueueTracks.size > 1) {
+            val best = StepSyncTrackSelector.selectBestUpcoming(
+                upcomingTracks = upcomingQueueTracks,
+                bpmProvider = { stepSyncManager.tempoService.getCachedBpm(it) },
+                targetPaceSpm = targetPace
+            ) ?: return
+
+            if (best.upcomingIndex > 0) {
+                reorderQueueItem(currentIdx + 1 + best.upcomingIndex, currentIdx + 1)
+            }
+        }
+    }
+
+    private fun effectivePlaybackSpeed(): Float {
+        return (_state.value.playbackSpeed * stepSyncSpeedRatio).coerceIn(0.5f, 2.0f)
+    }
+
+    private fun applyEffectivePlaybackSpeed() {
+        val params = PlaybackParameters(effectivePlaybackSpeed(), 1.0f)
+        playerA.playbackParameters = params
+        playerB.playbackParameters = params
     }
 
     private fun effectiveMaxBitrateKbps(): Int {
@@ -1620,6 +1797,15 @@ class ShadeAudioEngine private constructor(
                     if (player.isPlaying) {
                         persistLastPlaybackAsync(force = false)
                     }
+                } else if (current.currentTrack != null &&
+                    !isCrossfading &&
+                    !isPauseFading &&
+                    !current.isResolving &&
+                    player.playbackState == Player.STATE_ENDED &&
+                    (current.isPlaying || player.playWhenReady)
+                ) {
+                    // Self-heal if STATE_ENDED fired during a crossfade or emulator audio drain quirk
+                    handleTrackEnded()
                 }
                 delay(250L)
             }
@@ -1694,6 +1880,11 @@ class ShadeAudioEngine private constructor(
 
         val preload = standbyPreload ?: return
         if (preload.deckIndex != standbyDeckIndex) return
+        // Never crossfade into a stale/expired preloaded stream URL
+        if (System.currentTimeMillis() - preload.preparedAtMs > PREFETCH_TTL_MS) {
+            clearStandbyPreloadIfIdle()
+            return
+        }
         val expectedNextIdx = peekNextQueueIndex() ?: return
         val expectedNextTrack = _state.value.queue.getOrNull(expectedNextIdx) ?: return
         if (preload.queueIndex != expectedNextIdx || preload.track.id != expectedNextTrack.id) return
@@ -1765,11 +1956,13 @@ class ShadeAudioEngine private constructor(
         // Notify MediaSessionService to point lock-screen & notification controls at the newly active deck
         onActiveSessionPlayerChanged?.invoke(mediaSessionPlayer)
         onTrackStartedListener?.invoke(updatedTrack)
+        stepSyncManager.onCurrentTrackChanged(updatedTrack)
+        attachLiveBpmTapIfNeeded(activeDeck, updatedTrack)
         syncLoudnessLookAhead()
         persistLastPlaybackAsync(force = true)
 
         requestAudioFocus()
-        incomingPlayer.playbackParameters = PlaybackParameters(_state.value.playbackSpeed, 1.0f)
+        incomingPlayer.playbackParameters = PlaybackParameters(effectivePlaybackSpeed(), 1.0f)
         incomingPlayer.volume = 0f
         incomingPlayer.play()
 
@@ -1795,8 +1988,27 @@ class ShadeAudioEngine private constructor(
             incomingPlayer.volume = effectiveTargetVolume()
             isCrossfading = false
 
-            // Immediately queue up preloading for the track after this one
-            scheduleNextTrackPreload()
+            // Verify incoming deck didn't stall or end during the crossfade window
+            when (incomingPlayer.playbackState) {
+                Player.STATE_ENDED -> {
+                    handleTrackEnded()
+                }
+                Player.STATE_BUFFERING -> {
+                    if (incomingPlayer.playWhenReady) {
+                        startBufferingWatchdog(activeDeck, incomingPlayer)
+                    }
+                }
+                Player.STATE_READY -> {
+                    if (incomingPlayer.playWhenReady && !incomingPlayer.isPlaying) {
+                        incomingPlayer.play()
+                    }
+                    // Immediately queue up preloading for the track after this one
+                    scheduleNextTrackPreload()
+                }
+                else -> {
+                    scheduleNextTrackPreload()
+                }
+            }
         }
     }
 
@@ -1986,6 +2198,43 @@ class ShadeAudioEngine private constructor(
             }
         }
         syncLoudnessLookAhead()
+    }
+
+    /**
+     * Replaces ONLY the upcoming tracks after the currently playing song for "Arrive on the Last Note"
+     * re-planning. Never interrupts or cuts the currently playing track.
+     */
+    fun replaceUpcomingForArrive(upcomingTracks: List<Track>) {
+        val qBefore = queueManager.currentState()
+        if (qBefore.currentIndex !in qBefore.items.indices) return
+        val oldNextId = qBefore.items.getOrNull(qBefore.currentIndex + 1)?.track?.id
+        val clean = upcomingTracks
+            .filter { it.id !in _unplayableTrackIds.value }
+            .distinctBy { it.id }
+            .map(::sanitizeForQueue)
+        val qAfter = queueManager.replaceUpcomingPreservingCurrent(clean)
+        if (qAfter == qBefore) return
+
+        val newNextId = qAfter.items.getOrNull(qAfter.currentIndex + 1)?.track?.id
+        plannedShuffleNextIndex = null
+        _state.update { it.copy(queue = qAfter.tracks, currentIndex = qAfter.currentIndex) }
+        persistQueueDebounced()
+        if (!isCrossfading && (oldNextId != newNextId || standbyPreload?.track?.id != newNextId)) {
+            clearStandbyPreloadIfIdle()
+            scheduleNextTrackPreload()
+        }
+        syncLoudnessLookAhead()
+    }
+
+    /**
+     * Gently fades out the currently playing song and pauses (used when the final song in
+     * "Arrive on the Last Note" reaches the target arrival time).
+     */
+    fun fadeOutAndPause(durationMs: Long = 3_500L) {
+        if (_state.value.isPlaying || activePlayer.isPlaying) {
+            pauseWithFade(durationMs = durationMs.coerceIn(500L, 6_000L))
+            persistLastPlaybackAsync(force = true)
+        }
     }
 
     /**
@@ -2700,7 +2949,7 @@ class ShadeAudioEngine private constructor(
         player.clearMediaItems()
         player.volume = 0f
         player.playWhenReady = false
-        player.playbackParameters = PlaybackParameters(_state.value.playbackSpeed, 1.0f)
+        player.playbackParameters = PlaybackParameters(effectivePlaybackSpeed(), 1.0f)
         player.setMediaItem(mediaItem)
         player.prepare()
 
@@ -3017,6 +3266,8 @@ class ShadeAudioEngine private constructor(
 
         applyHeadersToFactory(httpFactory, headers)
         applyLoudnessForDeck(activeDeck, track, loudnessDb, isInitialStart = true)
+        stepSyncManager.onCurrentTrackChanged(track)
+        attachLiveBpmTapIfNeeded(activeDeck, track)
         syncLoudnessLookAhead()
         persistLastPlaybackAsync(force = true)
 
@@ -3026,7 +3277,7 @@ class ShadeAudioEngine private constructor(
         focusStateMachine.onEvent(AudioFocusEvent.UserPlay(System.currentTimeMillis()), focusPolicy)
         ensureValidAudioSessionId(player)
         player.setMediaItem(mediaItem)
-        player.playbackParameters = PlaybackParameters(_state.value.playbackSpeed, 1.0f)
+        player.playbackParameters = PlaybackParameters(effectivePlaybackSpeed(), 1.0f)
         player.volume = 0f
         player.prepare()
         player.playWhenReady = true
@@ -3361,7 +3612,8 @@ class ShadeAudioEngine private constructor(
                 if (nextIndex != null) {
                     jumpToQueueIndex(nextIndex, allowCrossfade = true)
                 } else {
-                    _state.update { it.copy(isPlaying = false) }
+                    activePlayer.pause()
+                    _state.update { it.copy(isPlaying = false, isBuffering = false) }
                     abandonAudioFocus()
                 }
             }
@@ -3399,10 +3651,8 @@ class ShadeAudioEngine private constructor(
 
     fun setPlaybackSpeed(speed: Float) {
         val safe = speed.coerceIn(0.5f, 2.0f)
-        val params = PlaybackParameters(safe, 1.0f)
-        playerA.playbackParameters = params
-        playerB.playbackParameters = params
         _state.update { it.copy(playbackSpeed = safe) }
+        applyEffectivePlaybackSpeed()
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
@@ -3493,6 +3743,7 @@ class ShadeAudioEngine private constructor(
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         loudnessService.release()
+        stepSyncManager.release()
         playerA.release()
         playerB.release()
         runCatching { audioCache?.release() }

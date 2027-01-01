@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -106,7 +107,9 @@ import com.example.data.repository.SmartArtistOption
 import com.example.data.repository.SmartPlaylistPreview
 import com.example.data.repository.SmartPlaylistPreviewTrack
 import com.example.model.Track
+import com.example.ui.ArriveSessionUiState
 import com.example.ui.components.ExpressiveTopHeaderBar
+import com.example.ui.components.formatArriveCountdown
 import com.example.ui.components.LiquidGlassFrostedSheet
 import com.example.ui.components.LocalLargeScreenForestPalette
 import com.example.ui.components.MUSIC_CARD_GAP
@@ -182,6 +185,8 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit = {},
     hasAppUpdate: Boolean = false,
     openCreatePlaylistNonce: Int = 0,
+    arriveSessionState: ArriveSessionUiState = ArriveSessionUiState(),
+    onOpenArriveWithMusic: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalShadeTokens.current
@@ -370,6 +375,64 @@ fun LibraryScreen(
                                 .testTag("library_tab_2")
                         )
                     }
+                }
+            }
+
+            // "Arrive with music" quick action bar (responsive on phone & tablet)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = sidePad, end = sidePad, bottom = 10.dp)
+                    .clip(SquircleShape(16.dp))
+                    .clickable(onClick = onOpenArriveWithMusic),
+                shape = SquircleShape(16.dp),
+                color = if (arriveSessionState.isActive) {
+                    tokens.accent.copy(alpha = 0.18f)
+                } else {
+                    forestPalette?.glassSurfaceElevated
+                        ?: if (tokens.isDark) Color.White.copy(alpha = 0.07f) else tokens.bgRaised
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (arriveSessionState.isActive) tokens.accent.copy(alpha = 0.45f)
+                    else forestPalette?.glassBorder ?: tokens.hairlineSubtle
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Flag,
+                            contentDescription = null,
+                            tint = tokens.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (arriveSessionState.isActive) {
+                                "Arriving in ${formatArriveCountdown(arriveSessionState.remainingSec)}"
+                            } else {
+                                "Arrive with music"
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = forestPalette?.titleText ?: tokens.fgPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = if (arriveSessionState.isActive) "Adjust" else "Plan trip",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.accent
+                    )
                 }
             }
 

@@ -28,6 +28,13 @@ class QueueManager(
     @Volatile
     private var lastUndo: QueueRemovalUndo? = null
 
+    /**
+     * Optional Skip Memory weighted shuffle orderer. Applied ONLY when shuffle is ON;
+     * never reorders an album or playlist played sequentially.
+     */
+    @Volatile
+    var shuffleOrderer: ((List<QueueItem>) -> List<QueueItem>)? = null
+
     private var nextOriginalOrder: Int = 0
 
     fun currentState(): QueueState = _state.value
@@ -68,10 +75,11 @@ class QueueManager(
         val repeat = if (keepShuffleAndRepeat) prev.repeatMode else RepeatMode.OFF
 
         val finalItems = if (shuffle && created.size > 2) {
-            // Keep selected song at index 0 when starting shuffled playback, shuffle the rest
+            // Keep selected song at index 0 when starting shuffled playback, order the rest
             val active = created[clampedStart]
-            val others = created.filterIndexed { i, _ -> i != clampedStart }.shuffled(random)
-            listOf(active) + others
+            val others = created.filterIndexed { i, _ -> i != clampedStart }
+            val shuffledOthers = shuffleOrderer?.invoke(others) ?: others.shuffled(random)
+            listOf(active) + shuffledOthers
         } else {
             created
         }
@@ -526,7 +534,7 @@ class QueueManager(
         val rest = upcoming.drop(playNextPinned.size)
 
         val reorderedRest = if (nextShuffle) {
-            rest.shuffled(random)
+            shuffleOrderer?.invoke(rest) ?: rest.shuffled(random)
         } else {
             // Restore original order, keeping USER_QUEUE ahead of CONTEXT / AUTO_SUGGESTED
             val userQueue = rest.filter { it.section == QueueSection.USER_QUEUE }.sortedBy { it.originalOrder }
@@ -606,6 +614,27 @@ class QueueManager(
             }
         }
         null
+    }
+
+    /**
+     * Replaces ONLY the upcoming items strictly after [QueueState.currentIndex] with [upcomingTracks],
+     * leaving the currently playing track and history untouched.
+     */
+    fun replaceUpcomingPreservingCurrent(upcomingTracks: List<Track>): QueueState = synchronized(lock) {
+        val cur = _state.value
+        if (cur.items.isEmpty() || cur.currentIndex !in cur.items.indices) return@synchronized cur
+        val prefix = cur.items.subList(0, cur.currentIndex + 1)
+        val newUpcoming = upcomingTracks.map { track ->
+            QueueItem(
+                queueItemId = newId(),
+                track = track,
+                section = QueueSection.CONTEXT,
+                originalOrder = nextOriginalOrder++
+            )
+        }
+        val next = cur.copy(items = prefix + newUpcoming)
+        _state.value = next
+        next
     }
 
     private fun newId(): String = UUID.randomUUID().toString()

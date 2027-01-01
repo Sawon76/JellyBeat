@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -9,9 +16,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import com.example.ui.theme.SquircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -54,6 +64,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
@@ -113,10 +124,12 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.audio.AudioBandLevels
 import com.example.audio.ListenTogetherUiState
 import com.example.audio.PlaybackUiState
 import com.example.audio.QueueState
 import com.example.audio.SmartSleepRules
+import com.example.audio.StepSyncUiState
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.UserSettings
 import com.example.lyrics.LyricsRomanizer
@@ -124,12 +137,22 @@ import com.example.lyrics.RomanizedToken
 import com.example.model.RepeatMode
 import com.example.model.Track
 import com.example.model.TrackSource
+import com.example.ui.ArriveSessionUiState
 import com.example.ui.LyricsUiState
+import com.example.ui.components.ArriveActivePill
+import com.example.ui.components.LivingCoverCanvas
+import com.example.ui.components.LivingCoverDna
+import com.example.ui.components.LivingCoverPalette
 import com.example.ui.components.PlayingBarsIndicator
 import com.example.ui.components.RotatingScallopedPlayButton
 import com.example.ui.components.ShadeArtwork
 import com.example.ui.components.SmartSleepSheet
+import com.example.ui.components.StepSyncNoticeBanner
+import com.example.ui.components.StepSyncOptionsSheet
+import com.example.ui.components.StepSyncPermissionRationaleDialog
+import com.example.ui.components.StepSyncStatusPill
 import com.example.ui.components.formatTimeMs
+import com.example.ui.components.saveLivingCoverFrameToGallery
 import com.example.ui.theme.AccentGradientBackdrop
 import com.example.ui.theme.LocalShadeTokens
 import kotlinx.coroutines.flow.StateFlow
@@ -199,9 +222,80 @@ fun NowPlayingScreen(
     downloadProgress: Float? = null,
     onToggleDownload: (Track) -> Unit = {},
     listenTogetherState: ListenTogetherUiState = ListenTogetherUiState(),
-    onOpenListenTogether: () -> Unit = {}
+    onOpenListenTogether: () -> Unit = {},
+    stepSyncState: StepSyncUiState = StepSyncUiState(),
+    onToggleStepSync: (Boolean) -> Unit = {},
+    onStepSyncPermissionDenied: () -> Unit = {},
+    onDismissStepSyncMessage: () -> Unit = {},
+    onToggleStepSyncSpeedNudge: (Boolean) -> Unit = {},
+    onSelectStepSyncPlaylist: (Long?, String?) -> Unit = { _, _ -> },
+    arriveSessionState: ArriveSessionUiState = ArriveSessionUiState(),
+    onOpenArriveWithMusic: () -> Unit = {},
+    onOpenArriveControls: () -> Unit = {},
+    readAudioBandLevels: () -> AudioBandLevels = { AudioBandLevels() },
+    onLivingCoverAudioTapActive: (Boolean) -> Unit = {},
+    onToggleLivingCover: (Boolean) -> Unit = {},
+    onLivingCoverSaved: (Boolean) -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
+
+    val context = LocalContext.current
+    var showStepSyncRationale by remember { mutableStateOf(false) }
+    var showStepSyncOptions by remember { mutableStateOf(false) }
+    val activityPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleStepSync(true)
+        } else {
+            onStepSyncPermissionDenied()
+        }
+    }
+
+    val handleStepSyncToggle: () -> Unit = {
+        if (stepSyncState.isEnabled) {
+            onToggleStepSync(false)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACTIVITY_RECOGNITION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                onToggleStepSync(true)
+            } else {
+                showStepSyncRationale = true
+            }
+        } else {
+            onToggleStepSync(true)
+        }
+    }
+
+    if (showStepSyncRationale) {
+        StepSyncPermissionRationaleDialog(
+            onConfirm = {
+                showStepSyncRationale = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    activityPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                } else {
+                    onToggleStepSync(true)
+                }
+            },
+            onDismiss = {
+                showStepSyncRationale = false
+            }
+        )
+    }
+
+    if (showStepSyncOptions && stepSyncState.isEnabled) {
+        StepSyncOptionsSheet(
+            state = stepSyncState,
+            playlists = playlists,
+            onToggleSpeedNudge = onToggleStepSyncSpeedNudge,
+            onSelectPlaylist = onSelectStepSyncPlaylist,
+            onTurnOff = { onToggleStepSync(false) },
+            onDismiss = { showStepSyncOptions = false }
+        )
+    }
 
     val track = playback.currentTrack ?: run {
         onDismiss()
@@ -264,7 +358,18 @@ fun NowPlayingScreen(
                 downloadProgress = downloadProgress,
                 onToggleDownload = onToggleDownload,
                 listenTogetherState = listenTogetherState,
-                onOpenListenTogether = onOpenListenTogether
+                onOpenListenTogether = onOpenListenTogether,
+                stepSyncState = stepSyncState,
+                onToggleStepSync = handleStepSyncToggle,
+                onOpenStepSyncOptions = { showStepSyncOptions = true },
+                onDismissStepSyncMessage = onDismissStepSyncMessage,
+                arriveSessionState = arriveSessionState,
+                onOpenArriveWithMusic = onOpenArriveWithMusic,
+                onOpenArriveControls = onOpenArriveControls,
+                readAudioBandLevels = readAudioBandLevels,
+                onLivingCoverAudioTapActive = onLivingCoverAudioTapActive,
+                onToggleLivingCover = onToggleLivingCover,
+                onLivingCoverSaved = onLivingCoverSaved
             )
         } else {
             CompactNowPlayingLayout(
@@ -307,7 +412,18 @@ fun NowPlayingScreen(
                 downloadProgress = downloadProgress,
                 onToggleDownload = onToggleDownload,
                 listenTogetherState = listenTogetherState,
-                onOpenListenTogether = onOpenListenTogether
+                onOpenListenTogether = onOpenListenTogether,
+                stepSyncState = stepSyncState,
+                onToggleStepSync = handleStepSyncToggle,
+                onOpenStepSyncOptions = { showStepSyncOptions = true },
+                onDismissStepSyncMessage = onDismissStepSyncMessage,
+                arriveSessionState = arriveSessionState,
+                onOpenArriveWithMusic = onOpenArriveWithMusic,
+                onOpenArriveControls = onOpenArriveControls,
+                readAudioBandLevels = readAudioBandLevels,
+                onLivingCoverAudioTapActive = onLivingCoverAudioTapActive,
+                onToggleLivingCover = onToggleLivingCover,
+                onLivingCoverSaved = onLivingCoverSaved
             )
         }
     }
@@ -354,7 +470,18 @@ private fun CompactNowPlayingLayout(
     downloadProgress: Float?,
     onToggleDownload: (Track) -> Unit,
     listenTogetherState: ListenTogetherUiState,
-    onOpenListenTogether: () -> Unit
+    onOpenListenTogether: () -> Unit,
+    stepSyncState: StepSyncUiState,
+    onToggleStepSync: () -> Unit,
+    onOpenStepSyncOptions: () -> Unit,
+    onDismissStepSyncMessage: () -> Unit,
+    arriveSessionState: ArriveSessionUiState,
+    onOpenArriveWithMusic: () -> Unit,
+    onOpenArriveControls: () -> Unit,
+    readAudioBandLevels: () -> AudioBandLevels,
+    onLivingCoverAudioTapActive: (Boolean) -> Unit,
+    onToggleLivingCover: (Boolean) -> Unit,
+    onLivingCoverSaved: (Boolean) -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { NowPlayingTab.entries.size })
     val pagerScope = rememberCoroutineScope()
@@ -569,28 +696,26 @@ private fun CompactNowPlayingLayout(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                // Framed rounded album artwork centered with generous breathing room
+                                // Framed rounded album artwork / Living Cover (tap to switch, long-press to save frame)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Surface(
-                                        modifier = Modifier.size(artSize),
-                                        shape = SquircleShape(28.dp),
-                                        color = glassCardFill,
-                                        border = BorderStroke(1.dp, glassBorder),
-                                        shadowElevation = 18.dp
-                                    ) {
-                                        ShadeArtwork(
-                                            url = track.artworkUrl,
-                                            title = track.title,
-                                            size = artSize,
-                                            cornerRadius = 28.dp,
-                                            source = track.source
-                                        )
-                                    }
+                                    LivingCoverArtworkFrame(
+                                        track = track,
+                                        isPlaying = playback.isPlaying,
+                                        showLivingCover = settings.livingCoverEnabled,
+                                        artSize = artSize,
+                                        cornerRadius = 28.dp,
+                                        cardFill = glassCardFill,
+                                        cardBorder = glassBorder,
+                                        readAudioBandLevels = readAudioBandLevels,
+                                        onAudioTapActiveChanged = onLivingCoverAudioTapActive,
+                                        onToggleLivingCover = onToggleLivingCover,
+                                        onLivingCoverSaved = onLivingCoverSaved
+                                    )
                                 }
 
                                 Column(
@@ -688,6 +813,38 @@ private fun CompactNowPlayingLayout(
                                         }
                                     }
 
+                                    if (arriveSessionState.isActive) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            ArriveActivePill(
+                                                state = arriveSessionState,
+                                                onClick = onOpenArriveControls
+                                            )
+                                        }
+                                    }
+
+                                    if (stepSyncState.isSensorAvailable && stepSyncState.isEnabled) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            StepSyncStatusPill(
+                                                state = stepSyncState,
+                                                onClick = onOpenStepSyncOptions
+                                            )
+                                        }
+                                    } else if (stepSyncState.statusMessage != null) {
+                                        Spacer(Modifier.height(10.dp))
+                                        StepSyncNoticeBanner(
+                                            message = stepSyncState.statusMessage,
+                                            onDismiss = onDismissStepSyncMessage
+                                        )
+                                    }
+
                                     Spacer(Modifier.height(if (compactHeight) 14.dp else 20.dp))
 
                                     ExpressiveFlatSeekBar(
@@ -714,6 +871,13 @@ private fun CompactNowPlayingLayout(
                                         track = track,
                                         playback = playback,
                                         settings = settings,
+                                        stepSyncState = stepSyncState,
+                                        onToggleStepSync = onToggleStepSync,
+                                        arriveSessionState = arriveSessionState,
+                                        onOpenArrive = {
+                                            if (arriveSessionState.isActive) onOpenArriveControls()
+                                            else onOpenArriveWithMusic()
+                                        },
                                         onAddToPlaylist = onAddToPlaylist,
                                         onDislikeTrack = onDislikeTrack,
                                         onSetSleepTimer = onSetSleepTimer,
@@ -965,7 +1129,18 @@ private fun TabletNowPlayingLayout(
     downloadProgress: Float?,
     onToggleDownload: (Track) -> Unit,
     listenTogetherState: ListenTogetherUiState,
-    onOpenListenTogether: () -> Unit
+    onOpenListenTogether: () -> Unit,
+    stepSyncState: StepSyncUiState,
+    onToggleStepSync: () -> Unit,
+    onOpenStepSyncOptions: () -> Unit,
+    onDismissStepSyncMessage: () -> Unit,
+    arriveSessionState: ArriveSessionUiState,
+    onOpenArriveWithMusic: () -> Unit,
+    onOpenArriveControls: () -> Unit,
+    readAudioBandLevels: () -> AudioBandLevels,
+    onLivingCoverAudioTapActive: (Boolean) -> Unit,
+    onToggleLivingCover: (Boolean) -> Unit,
+    onLivingCoverSaved: (Boolean) -> Unit
 ) {
     val sidePagerState = rememberPagerState(initialPage = 0, pageCount = { TabletSideTab.entries.size })
     val pagerScope = rememberCoroutineScope()
@@ -1029,12 +1204,18 @@ private fun TabletNowPlayingLayout(
                         .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    ShadeArtwork(
-                        url = track.artworkUrl,
-                        title = track.title,
-                        size = artworkSize,
+                    LivingCoverArtworkFrame(
+                        track = track,
+                        isPlaying = playback.isPlaying,
+                        showLivingCover = settings.livingCoverEnabled,
+                        artSize = artworkSize,
                         cornerRadius = 24.dp,
-                        source = track.source
+                        cardFill = Color.White.copy(alpha = 0.08f),
+                        cardBorder = Color.White.copy(alpha = 0.14f),
+                        readAudioBandLevels = readAudioBandLevels,
+                        onAudioTapActiveChanged = onLivingCoverAudioTapActive,
+                        onToggleLivingCover = onToggleLivingCover,
+                        onLivingCoverSaved = onLivingCoverSaved
                     )
                     Spacer(Modifier.height(18.dp))
                     Row(
@@ -1062,6 +1243,36 @@ private fun TabletNowPlayingLayout(
                             )
                         }
                     }
+                    if (arriveSessionState.isActive) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ArriveActivePill(
+                                state = arriveSessionState,
+                                onClick = onOpenArriveControls
+                            )
+                        }
+                    }
+                    if (stepSyncState.isSensorAvailable && stepSyncState.isEnabled) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            StepSyncStatusPill(
+                                state = stepSyncState,
+                                onClick = onOpenStepSyncOptions
+                            )
+                        }
+                    } else if (stepSyncState.statusMessage != null) {
+                        Spacer(Modifier.height(10.dp))
+                        StepSyncNoticeBanner(
+                            message = stepSyncState.statusMessage,
+                            onDismiss = onDismissStepSyncMessage
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     ExpressiveFlatSeekBar(
                         positionFlow = positionFlow,
@@ -1083,6 +1294,13 @@ private fun TabletNowPlayingLayout(
                         track = track,
                         playback = playback,
                         settings = settings,
+                        stepSyncState = stepSyncState,
+                        onToggleStepSync = onToggleStepSync,
+                        arriveSessionState = arriveSessionState,
+                        onOpenArrive = {
+                            if (arriveSessionState.isActive) onOpenArriveControls()
+                            else onOpenArriveWithMusic()
+                        },
                         onAddToPlaylist = onAddToPlaylist,
                         onDislikeTrack = onDislikeTrack,
                         onSetSleepTimer = onSetSleepTimer,
@@ -1414,6 +1632,10 @@ private fun NowPlayingUtilityStrip(
     track: Track,
     playback: PlaybackUiState,
     settings: UserSettings,
+    stepSyncState: StepSyncUiState,
+    onToggleStepSync: () -> Unit,
+    arriveSessionState: ArriveSessionUiState,
+    onOpenArrive: () -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onDislikeTrack: (Track) -> Unit,
     onSetSleepTimer: (Int) -> Unit,
@@ -1421,7 +1643,6 @@ private fun NowPlayingUtilityStrip(
     modifier: Modifier = Modifier
 ) {
     var showSleepMenu by remember { mutableStateOf(false) }
-    val isDisliked = track.id in settings.blockedSmartTrackIds
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -1433,17 +1654,26 @@ private fun NowPlayingUtilityStrip(
             verticalAlignment = Alignment.CenterVertically
         ) {
             UtilityGlassPill(
+                icon = Icons.Rounded.Flag,
+                label = "Arrive",
+                active = arriveSessionState.isActive,
+                onClick = onOpenArrive
+            )
+
+            if (stepSyncState.isSensorAvailable) {
+                UtilityGlassPill(
+                    icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                    label = "Step Sync",
+                    active = stepSyncState.isEnabled,
+                    onClick = onToggleStepSync
+                )
+            }
+
+            UtilityGlassPill(
                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                 label = "Playlist",
                 active = false,
                 onClick = { onAddToPlaylist(track) }
-            )
-
-            UtilityGlassPill(
-                icon = if (isDisliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
-                label = "Dislike",
-                active = isDisliked,
-                onClick = { onDislikeTrack(track) }
             )
 
             Box {
@@ -1469,13 +1699,6 @@ private fun NowPlayingUtilityStrip(
                     )
                 }
             }
-
-            UtilityGlassPill(
-                icon = Icons.Rounded.Equalizer,
-                label = if (settings.eqEnabled) "EQ On" else "EQ",
-                active = settings.eqEnabled,
-                onClick = onOpenEqualizer
-            )
         }
     }
 }
@@ -1972,6 +2195,97 @@ private fun QueuePane(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LivingCoverArtworkFrame(
+    track: Track,
+    isPlaying: Boolean,
+    showLivingCover: Boolean,
+    artSize: androidx.compose.ui.unit.Dp,
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    cardFill: Color,
+    cardBorder: Color,
+    readAudioBandLevels: () -> AudioBandLevels,
+    onAudioTapActiveChanged: (Boolean) -> Unit,
+    onToggleLivingCover: (Boolean) -> Unit,
+    onLivingCoverSaved: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val captureHolder = remember {
+        object {
+            var dna: LivingCoverDna? = null
+            var palette: LivingCoverPalette? = null
+            var timeSec: Float = 1.8f
+            var levels: AudioBandLevels = AudioBandLevels()
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .size(artSize)
+            .clip(SquircleShape(cornerRadius))
+            .combinedClickable(
+                onClick = { onToggleLivingCover(!showLivingCover) },
+                onLongClick = {
+                    if (showLivingCover) {
+                        val dna = captureHolder.dna ?: LivingCoverDna.fromTrackId(track.id)
+                        val pal = captureHolder.palette ?: return@combinedClickable
+                        val t = captureHolder.timeSec
+                        val lv = captureHolder.levels
+                        scope.launch {
+                            val ok = saveLivingCoverFrameToGallery(
+                                context = context,
+                                trackTitle = track.title,
+                                dna = dna,
+                                palette = pal,
+                                timeSec = t,
+                                levels = lv
+                            )
+                            onLivingCoverSaved(ok)
+                        }
+                    }
+                }
+            ),
+        shape = SquircleShape(cornerRadius),
+        color = cardFill,
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = 18.dp
+    ) {
+        Crossfade(
+            targetState = showLivingCover,
+            animationSpec = tween(420),
+            label = "living_cover_toggle"
+        ) { living ->
+            if (living) {
+                LivingCoverCanvas(
+                    trackId = track.id,
+                    artworkUrl = track.artworkUrl,
+                    isPlaying = isPlaying,
+                    readAudioBandLevels = readAudioBandLevels,
+                    onAudioTapActiveChanged = onAudioTapActiveChanged,
+                    onCaptureStateReady = { dna, pal, t, lv ->
+                        captureHolder.dna = dna
+                        captureHolder.palette = pal
+                        captureHolder.timeSec = t
+                        captureHolder.levels = lv
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                ShadeArtwork(
+                    url = track.artworkUrl,
+                    title = track.title,
+                    size = artSize,
+                    cornerRadius = cornerRadius,
+                    source = track.source
+                )
             }
         }
     }

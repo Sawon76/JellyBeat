@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v7.2.1%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v8.0.0%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-7.2.1-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-8.0.0-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,15 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v7.2.1** (latest update: **Optional Google Sign-In & Cloud Sync, Discover Tab, Redesigned Cards, Upgraded 5-Band DSP Equalizer, and Artist Detail View**):*
+*Everything included up to **v8.0.0** (latest update: **Step Sync, Arrive on the Last Note, Skip Memory, Living Cover, Beat-Reactive Visualizers, and Playback Stability Fixes**):*
+
+### 🚀 Highlights in v8.0.0
+- **Step Sync:** Matches upcoming songs to your walking or running pace using on-device BPM analysis and optional ±4% pitch-locked speed nudging
+- **Arrive on the Last Note:** Plans a no-repeat trip queue with a 24-hour wheel timer so your finale song finishes right as you arrive
+- **Skip Memory:** Learns which songs you finish or skip by time of day for shuffle, autoplay, and smart playlists, with a "Why this song?" panel
+- **Living Cover:** Tap album art to reveal a unique, beat-reactive glowing jellyfish coloured from the cover art (long-press to save as PNG)
+- **Beat-Reactive Visualizers:** Added a 3-line cover-coloured ribbon wave behind the dock across all main tabs and a smooth iridescent glow in Listen & Identify
+- **Cleaner Player & Stability Fixes:** Moved Dislike and EQ into the 3-dot track menu, eliminated mid-song volume jumps, and fixed stuck track-end transitions
 
 ### 🚀 Highlights in v7.2.1
 - **Optional Google Sign-In & Cloud Sync:** Back up and sync playlists, favorites, listening history, stats, and preferences across devices while staying local-first
@@ -142,7 +150,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 No building required — ready-to-install APKs are published directly in [**GitHub Releases**](https://github.com/Sawon76/JellyBeat/releases/latest):
 
-1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository to download the latest **`JellyBeat v_7.2.1.apk`**.
+1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository to download the latest **`JellyBeat v_8.0.0.apk`**.
 2. Open the downloaded `.apk` on your Android device and tap **Install** *(allow "Install unknown apps" if prompted by Android)*.
 3. Once installed, JellyBeat also supports **in-app update checks** so staying on the latest release is effortless.
 
@@ -157,5 +165,5 @@ No building required — ready-to-install APKs are published directly in [**GitH
 ---
 
 <div align="center">
-  <sub>Made with ❤️ for music lovers · <b>JellyBeat v7.2.1</b></sub>
+  <sub>Made with ❤️ for music lovers · <b>JellyBeat v8.0.0</b></sub>
 </div>

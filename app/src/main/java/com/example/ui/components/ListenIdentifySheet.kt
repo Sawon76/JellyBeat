@@ -18,6 +18,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,10 +75,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -97,7 +106,10 @@ import com.example.ui.theme.LocalShadeTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 private sealed class ListenStage {
     data object PermissionDenied : ListenStage()
@@ -300,15 +312,39 @@ fun ListenIdentifySheet(
             )
         }
 
-        Column(
+        val showBottomGlow = stage is ListenStage.Listening || stage is ListenStage.Identifying
+        val isActivelyListening = stage is ListenStage.Listening
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(accentWash)
-                .then(if (forestPalette == null) Modifier.navigationBarsPadding() else Modifier)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = if (forestPalette != null) 20.dp else 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Beat-reactive iridescent voice/music horizon glow along the bottom edge
+            BottomVoiceAuroraGlow(
+                amplitude = if (isActivelyListening) micAmplitude else 0f,
+                isVisible = showBottomGlow,
+                isListening = isActivelyListening,
+                accent = effectiveAccent,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(210.dp)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (forestPalette == null) Modifier.navigationBarsPadding() else Modifier)
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = 22.dp,
+                        end = 22.dp,
+                        top = if (forestPalette != null) 20.dp else 14.dp,
+                        bottom = if (showBottomGlow) 92.dp else 14.dp
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             if (forestPalette == null) {
                 Box(
                     modifier = Modifier
@@ -677,6 +713,7 @@ fun ListenIdentifySheet(
             }
 
             Spacer(Modifier.height(14.dp))
+            }
         }
     }
 
@@ -714,6 +751,218 @@ fun ListenIdentifySheet(
         ) {
             contentBody()
         }
+    }
+}
+
+@Composable
+private fun BottomVoiceAuroraGlow(
+    amplitude: Float,
+    isVisible: Boolean,
+    isListening: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    // Track adaptive noise floor + transient beat punch so even quiet/moderate room music
+    // makes the horizon arc rise and fall visibly on every beat.
+    var noiseFloor by remember { mutableFloatStateOf(0.08f) }
+    var beatEnergy by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(amplitude, isListening) {
+        if (!isListening) {
+            beatEnergy = 0.16f
+            return@LaunchedEffect
+        }
+        val perceptual = sqrt(amplitude.coerceIn(0f, 1f).toDouble()).toFloat()
+        // Slow baseline adapts to ambient room volume; fast transient detects beats above floor
+        noiseFloor += (perceptual - noiseFloor) * 0.08f
+        val transient = ((perceptual - noiseFloor * 0.72f) * 2.4f).coerceIn(0f, 1f)
+        beatEnergy = (perceptual * 0.55f + transient * 0.75f).coerceIn(0f, 1f)
+    }
+
+    val smoothBeat by animateFloatAsState(
+        targetValue = if (isListening) beatEnergy else 0.18f,
+        animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
+        label = "auroraBeat"
+    )
+    val visibilityAlpha by animateFloatAsState(
+        targetValue = if (isVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "auroraVisibility"
+    )
+    if (visibilityAlpha <= 0.01f) return
+
+    val infinite = rememberInfiniteTransition(label = "auroraDrift")
+    val driftPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "driftPhase"
+    )
+    val idleWave by infinite.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "auroraIdleWave"
+    )
+
+    val arcPath = remember { Path() }
+    val domePath = remember { Path() }
+
+    // Hardware-accelerated Gaussian blur melts the dome & horizon arc into a pure,
+    // silky-smooth optical glow with zero sharp edges or concentric banding.
+    Canvas(
+        modifier = modifier.blur(
+            radius = 24.dp,
+            edgeTreatment = BlurredEdgeTreatment.Unbounded
+        )
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+
+        // Dynamic beat-driven vertical surge of the glowing horizon arc
+        val beatLift = (smoothBeat * 0.42f + idleWave * 0.03f).coerceIn(-0.04f, 0.46f)
+        val crestY = h * (0.62f - beatLift * 0.72f)
+        val edgeY = h * 1.06f
+        val sway = sin(driftPhase.toDouble()).toFloat() * w * 0.045f
+        val sway2 = sin((driftPhase * 1.35f + 1.2f).toDouble()).toFloat() * w * 0.055f
+        val alphaMul = visibilityAlpha * (0.76f + smoothBeat * 0.24f)
+
+        // ---------------------------------------------------------------------
+        // Layer 1: Upper diffused vertical aurora mist rising above the arc
+        // ---------------------------------------------------------------------
+        val mistCenterY = crestY - h * (0.04f + smoothBeat * 0.14f)
+
+        // Left warm amber/gold mist
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFE09F3E).copy(alpha = (0.42f * alphaMul).coerceIn(0f, 0.75f)),
+                    Color(0xFF9E5A3C).copy(alpha = (0.16f * alphaMul).coerceIn(0f, 0.45f)),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.16f + sway, mistCenterY + h * 0.16f),
+                radius = w * (0.44f + smoothBeat * 0.12f)
+            ),
+            radius = w * (0.44f + smoothBeat * 0.12f),
+            center = Offset(w * 0.16f + sway, mistCenterY + h * 0.16f),
+            blendMode = BlendMode.Screen
+        )
+
+        // Center violet-magenta mist column
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFBA68C8).copy(alpha = (0.48f * alphaMul).coerceIn(0f, 0.80f)),
+                    Color(0xFF8E44AD).copy(alpha = (0.20f * alphaMul).coerceIn(0f, 0.48f)),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.50f + sway2, mistCenterY - h * 0.02f),
+                radius = w * (0.42f + smoothBeat * 0.18f)
+            ),
+            radius = w * (0.42f + smoothBeat * 0.18f),
+            center = Offset(w * 0.50f + sway2, mistCenterY - h * 0.02f),
+            blendMode = BlendMode.Screen
+        )
+
+        // Right cool teal-cyan mist
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF2EC4B6).copy(alpha = (0.40f * alphaMul).coerceIn(0f, 0.72f)),
+                    accent.copy(alpha = (0.16f * alphaMul).coerceIn(0f, 0.42f)),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.84f - sway, mistCenterY + h * 0.14f),
+                radius = w * (0.44f + smoothBeat * 0.12f)
+            ),
+            radius = w * (0.44f + smoothBeat * 0.12f),
+            center = Offset(w * 0.84f - sway, mistCenterY + h * 0.14f),
+            blendMode = BlendMode.Screen
+        )
+
+        // ---------------------------------------------------------------------
+        // Layer 2: Softly blurred curved luminous horizon dome
+        // ---------------------------------------------------------------------
+        arcPath.reset()
+        arcPath.moveTo(-w * 0.04f, edgeY)
+        arcPath.cubicTo(
+            w * 0.22f, crestY,
+            w * 0.78f, crestY,
+            w * 1.04f, edgeY
+        )
+
+        domePath.reset()
+        domePath.addPath(arcPath)
+        domePath.lineTo(w * 1.04f, h * 1.18f)
+        domePath.lineTo(-w * 0.04f, h * 1.18f)
+        domePath.close()
+
+        val spectrumStops = arrayOf(
+            0.00f to Color(0xFF4A2566).copy(alpha = 0.28f * alphaMul),
+            0.16f to Color(0xFFFFB85C).copy(alpha = 0.68f * alphaMul),
+            0.34f to Color(0xFFFFE5B4).copy(alpha = 0.72f * alphaMul),
+            0.50f to Color(0xFF8BE2FF).copy(alpha = 0.82f * alphaMul),
+            0.68f to Color(0xFF66E0D0).copy(alpha = 0.72f * alphaMul),
+            0.86f to Color(0xFFFFC168).copy(alpha = 0.56f * alphaMul),
+            1.00f to Color(0xFF3E2A5C).copy(alpha = 0.24f * alphaMul)
+        )
+
+        drawPath(
+            path = domePath,
+            brush = Brush.horizontalGradient(
+                colorStops = spectrumStops,
+                startX = 0f,
+                endX = w
+            ),
+            blendMode = BlendMode.Screen
+        )
+
+        // Soft lavender-violet center glow at bottom edge
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFD08CFF).copy(alpha = (0.78f * alphaMul).coerceIn(0f, 0.95f)),
+                    Color(0xFF9C6ADE).copy(alpha = (0.40f * alphaMul).coerceIn(0f, 0.68f)),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.52f + sway * 0.5f, h * 0.98f),
+                radius = w * (0.28f + smoothBeat * 0.10f)
+            ),
+            radius = w * (0.28f + smoothBeat * 0.10f),
+            center = Offset(w * 0.52f + sway * 0.5f, h * 0.98f),
+            blendMode = BlendMode.Screen
+        )
+
+        // ---------------------------------------------------------------------
+        // Layer 3: Single smooth luminous crest ribbon (blurred seamlessly)
+        // ---------------------------------------------------------------------
+        val ribbonBrush = Brush.horizontalGradient(
+            colorStops = arrayOf(
+                0.04f to Color.Transparent,
+                0.18f to Color(0xFFFFB85C).copy(alpha = (0.85f * alphaMul).coerceIn(0f, 0.98f)),
+                0.36f to Color(0xFFFFF2D9).copy(alpha = (0.92f * alphaMul).coerceIn(0f, 1.0f)),
+                0.50f to Color(0xFFE0F8FF).copy(alpha = (0.98f * alphaMul).coerceIn(0f, 1.0f)),
+                0.66f to Color(0xFF88ECE0).copy(alpha = (0.88f * alphaMul).coerceIn(0f, 0.98f)),
+                0.84f to Color(0xFFFFC56E).copy(alpha = (0.72f * alphaMul).coerceIn(0f, 0.92f)),
+                0.96f to Color.Transparent
+            ),
+            startX = 0f,
+            endX = w
+        )
+
+        drawPath(
+            path = arcPath,
+            brush = ribbonBrush,
+            style = Stroke(width = 18.dp.toPx() * (1f + smoothBeat * 0.45f), cap = StrokeCap.Round),
+            blendMode = BlendMode.Screen
+        )
     }
 }
 

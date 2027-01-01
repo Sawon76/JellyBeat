@@ -158,6 +158,12 @@ fun SettingsScreen(
     onToggleDataSaver: (Boolean) -> Unit = {},
     onToggleHideShortSongs: (Boolean) -> Unit = {},
     onSelectMinSongDurationMs: (Long) -> Unit = {},
+    isStepSensorAvailable: Boolean = false,
+    onToggleStepSyncSpeedNudge: (Boolean) -> Unit = {},
+    onToggleSkipMemory: (Boolean) -> Unit = {},
+    onViewSkipMemoryLearned: () -> Unit = {},
+    onResetSkipMemory: () -> Unit = {},
+    onToggleLivingCover: (Boolean) -> Unit = {},
     appCacheBytes: Long = 0L,
     onRefreshAppCacheSize: () -> Unit = {},
     onClearAppCache: () -> Unit = {},
@@ -1404,6 +1410,54 @@ fun SettingsScreen(
                                             }
                                         }
                                     }
+
+                                    if (isStepSensorAvailable) {
+                                        HorizontalDivider(thickness = 1.dp, color = dividerColor)
+
+                                        SettingsToggleRow(
+                                            title = "Step Sync speed nudge (±4%)",
+                                            subtitle = "Subtly adjust tempo up to 4% without changing pitch while walking",
+                                            checked = settings.stepSyncSpeedNudgeEnabled,
+                                            onCheckedChange = onToggleStepSyncSpeedNudge,
+                                            tag = "settings_step_sync_speed_nudge"
+                                        )
+                                    }
+
+                                    HorizontalDivider(thickness = 1.dp, color = dividerColor)
+
+                                    SettingsToggleRow(
+                                        title = "Living Cover",
+                                        subtitle = "Animated jellyfish cover reacting to your music; tap album art to switch",
+                                        checked = settings.livingCoverEnabled,
+                                        onCheckedChange = onToggleLivingCover,
+                                        tag = "settings_living_cover_toggle"
+                                    )
+
+                                    HorizontalDivider(thickness = 1.dp, color = dividerColor)
+
+                                    SettingsToggleRow(
+                                        title = "Skip Memory",
+                                        subtitle = "Learn which songs fit each time of day in shuffle, autoplay, and smart playlists",
+                                        checked = settings.skipMemoryEnabled,
+                                        onCheckedChange = onToggleSkipMemory,
+                                        tag = "settings_skip_memory_toggle"
+                                    )
+
+                                    SettingsActionRow(
+                                        title = "Skip Memory data",
+                                        subtitle = "View what was learned on this phone",
+                                        actionLabel = "View",
+                                        onAction = onViewSkipMemoryLearned,
+                                        actionTag = "settings_skip_memory_view"
+                                    )
+
+                                    SettingsActionRow(
+                                        title = "Reset Skip Memory",
+                                        subtitle = "Clear all time-of-day play and skip counts",
+                                        actionLabel = "Reset all",
+                                        onAction = onResetSkipMemory,
+                                        actionTag = "settings_skip_memory_reset"
+                                    )
 
                                     HorizontalDivider(thickness = 1.dp, color = dividerColor)
 

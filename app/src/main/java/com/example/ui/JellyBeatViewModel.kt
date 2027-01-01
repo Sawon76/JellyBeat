@@ -6,12 +6,22 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.ArriveOnLastNotePlanner
+import com.example.audio.ArrivePlanResult
+import com.example.audio.ArriveSessionStore
+import com.example.audio.ArriveSourceKind
+import com.example.audio.AudioBandLevels
 import com.example.audio.LoudnessNormalizationMode
 import com.example.audio.LoudnessTargetLevel
+import com.example.audio.PersistedArriveSession
 import com.example.audio.PlaybackUiState
 import com.example.audio.QueueRemovalUndo
 import com.example.audio.QueueState
 import com.example.audio.ShadeAudioEngine
+import com.example.audio.SkipMemoryEngine
+import com.example.audio.SkipMemoryEntry
+import com.example.audio.SkipMemoryStore
+import com.example.audio.SkipMemoryTimeSlot
 import com.example.cloud.CloudSyncManager
 import com.example.cloud.CloudSyncUiState
 import com.example.cloud.DeleteAccountResult
@@ -191,6 +201,26 @@ data class DiscoverUiState(
     val errorMessage: String? = null
 )
 
+@Immutable
+data class ArriveSessionUiState(
+    val isActive: Boolean = false,
+    val targetArrivalEpochMs: Long = 0L,
+    val remainingSec: Long = 0L,
+    val finaleTrackId: String? = null,
+    val sourceKind: ArriveSourceKind = ArriveSourceKind.CURRENT_QUEUE,
+    val sourcePlaylistId: Long? = null,
+    val isPaused: Boolean = false,
+    val pausedDurationSec: Long = 0L
+)
+
+@Immutable
+data class ArrivePreviewUiState(
+    val plan: ArrivePlanResult? = null,
+    val expectedEndEpochMs: Long = 0L,
+    val isFillingRelated: Boolean = false,
+    val extraRelatedTracks: List<Track> = emptyList()
+)
+
 class ShadeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = ShadeDatabase.getInstance(application)
@@ -260,10 +290,29 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     private val updateManager = AppUpdateManager(application)
 
     val playback: StateFlow<PlaybackUiState> = audioEngine.state
+    val stepSyncState: StateFlow<com.example.audio.StepSyncUiState> = audioEngine.stepSyncState
     val listenTogether: StateFlow<com.example.audio.ListenTogetherUiState> = listenTogetherManager.state
     val queueState: StateFlow<QueueState> = audioEngine.queueState
     val playbackPositionMs: StateFlow<Long> = audioEngine.positionMs
     val pendingPlaylistPickerTrack: StateFlow<Track?> = audioEngine.pendingPlaylistPickerTrack
+
+    private val arriveSessionStore = ArriveSessionStore(application)
+    private val skipMemoryStore = SkipMemoryStore(application)
+    private val skipMemorySurpriseTrackIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var skipMemoryIgnoreTrackId: String? = null
+    private val _arriveSessionState = MutableStateFlow(ArriveSessionUiState())
+    val arriveSessionState: StateFlow<ArriveSessionUiState> = _arriveSessionState.asStateFlow()
+    private val _arrivePreviewState = MutableStateFlow(ArrivePreviewUiState())
+    val arrivePreviewState: StateFlow<ArrivePreviewUiState> = _arrivePreviewState.asStateFlow()
+    private var arriveTickJob: Job? = null
+    private var arriveReplanJob: Job? = null
+    private var arriveExtraPoolTracks: List<Track> = emptyList()
+    private var arriveFadeOutTriggered: Boolean = false
+    private var arrivePausedStartedAtMs: Long? = null
+    private var arriveNeedsReplanAfterResume: Boolean = false
+    private var cachedPlayCounts: Map<String, Int> = emptyMap()
+    private var cachedMostPlayedTracks: List<Track> = emptyList()
 
     fun createListenTogetherRoom(duration: com.example.audio.ListenTogetherDuration) =
         listenTogetherManager.createRoom(duration)
@@ -413,19 +462,29 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                 val origin = activeTrackedOrigin
                 viewModelScope.launch(Dispatchers.IO) {
                     val isPrivate = settings.value.privateSession
+                    val hourNow = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                     repository.recordPlayEngagement(
                         trackId = finishedTrack.id,
                         origin = origin,
                         playedFull = true,
                         earlySkip = false,
                         isFavorite = finishedTrack.id in likedTrackIds.value,
-                        hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                        hourOfDay = hourNow,
                         sessionId = currentSessionId,
                         offlinePlay = finishedTrack.id in downloadedTrackIds.value,
                         privateSession = isPrivate,
                         artist = finishedTrack.artist,
                         secondsPlayed = ((finishedTrack.durationMs.takeIf { it > 0L } ?: 180_000L) / 1000L).toInt()
                     )
+                    if (!isPrivate && settings.value.skipMemoryEnabled) {
+                        skipMemoryStore.record(
+                            trackId = finishedTrack.id,
+                            title = finishedTrack.title,
+                            artist = finishedTrack.artist,
+                            slot = SkipMemoryTimeSlot.fromHour(hourNow),
+                            isFullPlay = true
+                        )
+                    }
                     if (!isPrivate) {
                         scheduleAutoDownloadedSync()
                     }
@@ -479,6 +538,32 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                         artist = previousTrack.artist,
                         secondsPlayed = (previousPosition / 1000L).toInt().coerceAtLeast(0)
                     )
+                    val ignoredId = skipMemoryIgnoreTrackId
+                    if (ignoredId == previousTrack.id) {
+                        skipMemoryIgnoreTrackId = null
+                    } else if (!isPrivate && settings.value.skipMemoryEnabled && !listenTogether.value.isPaired) {
+                        val slot = SkipMemoryTimeSlot.fromHour(hourNow)
+                        when {
+                            SkipMemoryEngine.isFullPlay(previousPosition, dur) -> {
+                                skipMemoryStore.record(
+                                    trackId = previousTrack.id,
+                                    title = previousTrack.title,
+                                    artist = previousTrack.artist,
+                                    slot = slot,
+                                    isFullPlay = true
+                                )
+                            }
+                            SkipMemoryEngine.isEarlySkip(previousPosition, dur) -> {
+                                skipMemoryStore.record(
+                                    trackId = previousTrack.id,
+                                    title = previousTrack.title,
+                                    artist = previousTrack.artist,
+                                    slot = slot,
+                                    isFullPlay = false
+                                )
+                            }
+                        }
+                    }
                 }
                 repository.recordPlay(track, isPrivate)
                 if (!isPrivate) {
@@ -493,11 +578,34 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
             maybeTopUpSimilarQueue(track)
         }
         audioEngine.setOnTrackUnplayableListener { badTrack, wasActiveTrack ->
+            // Stream/network errors must never be counted as user skips
+            skipMemoryIgnoreTrackId = badTrack.id
             removeUnplayableTrackFromUi(badTrack.id, removeFromCurrentSearch = wasActiveTrack)
+            if (_arriveSessionState.value.isActive) {
+                scheduleArriveReplan(delayMs = 400L)
+            }
+        }
+        audioEngine.setSkipMemoryShuffleOrderer { items ->
+            if (!settings.value.skipMemoryEnabled) {
+                items.shuffled()
+            } else {
+                val nowMs = System.currentTimeMillis()
+                val slot = SkipMemoryTimeSlot.fromHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+                val res = SkipMemoryEngine.orderBySkipMemory(
+                    items = items,
+                    trackIdOf = { it.track.id },
+                    entryProvider = { skipMemoryStore.get(it) },
+                    slot = slot,
+                    nowMs = nowMs
+                )
+                skipMemorySurpriseTrackIds.addAll(res.surpriseTrackIds)
+                res.ordered
+            }
         }
         audioEngine.setOnQueueLowListener { activeTrack ->
             maybeTopUpSimilarQueue(activeTrack)
         }
+        restoreArriveSessionOnStartup()
         observeAudioPreferences()
         observeFavoriteArtistAvatars()
         observeTimeOfDayChanges()
@@ -726,7 +834,8 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                         s.dataSaverEnabled,
                         s.loudnessNormMode,
                         s.loudnessTargetLevel,
-                        s.loudnessPreAnalyzeNext
+                        s.loudnessPreAnalyzeNext,
+                        s.stepSyncSpeedNudgeEnabled
                     )
                 }
                 .distinctUntilChanged()
@@ -741,6 +850,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                         targetLevel = LoudnessTargetLevel.fromId(s.loudnessTargetLevel),
                         preAnalyzeNext = s.loudnessPreAnalyzeNext
                     )
+                    audioEngine.setStepSyncSpeedNudgeEnabled(s.stepSyncSpeedNudgeEnabled)
                 }
         }
     }
@@ -748,6 +858,32 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     fun setLoudnessNormMode(mode: String) = viewModelScope.launch {
         prefs.setLoudnessNormMode(mode)
     }
+
+    fun setStepSyncEnabled(enabled: Boolean): Boolean = audioEngine.setStepSyncEnabled(enabled)
+
+    fun reportStepSyncPermissionDenied() {
+        audioEngine.reportStepSyncPermissionDenied()
+    }
+
+    fun clearStepSyncStatusMessage() {
+        audioEngine.clearStepSyncStatusMessage()
+    }
+
+    fun setStepSyncSpeedNudgeEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefs.setStepSyncSpeedNudgeEnabled(enabled)
+        audioEngine.setStepSyncSpeedNudgeEnabled(enabled)
+    }
+
+    fun selectStepSyncPlaylist(playlistId: Long?, playlistName: String?) {
+        val tracks = if (playlistId != null) playlistTracks.value[playlistId].orEmpty() else emptyList()
+        audioEngine.setStepSyncPlaylistSource(playlistId, playlistName, tracks)
+    }
+
+    fun clearBpmCache() {
+        audioEngine.clearBpmCache()
+    }
+
+    fun getBpmCacheStats(): Pair<Int, Long> = audioEngine.getBpmCacheStats()
 
     fun setLoudnessTargetLevel(level: String) = viewModelScope.launch {
         prefs.setLoudnessTargetLevel(level)
@@ -1778,7 +1914,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        return AutoplayQueueFilter.filterAndOrderCandidates(
+        val filtered = AutoplayQueueFilter.filterAndOrderCandidates(
             seedTrack = seedTrack,
             candidates = rawCandidates,
             existingQueueTracks = existingQueueTracks,
@@ -1790,6 +1926,18 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
             targetCount = targetCount,
             maxConsecutiveArtist = 2
         )
+        if (!settings.value.skipMemoryEnabled || filtered.size <= 1) return filtered
+        val nowMs = System.currentTimeMillis()
+        val slot = SkipMemoryTimeSlot.fromHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+        val res = SkipMemoryEngine.orderBySkipMemory(
+            items = filtered,
+            trackIdOf = { it.id },
+            entryProvider = { skipMemoryStore.get(it) },
+            slot = slot,
+            nowMs = nowMs
+        )
+        skipMemorySurpriseTrackIds.addAll(res.surpriseTrackIds)
+        return res.ordered
     }
 
     private fun buildSimilarQueueForTrack(seedTrack: Track) {
@@ -1829,6 +1977,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun maybeTopUpSimilarQueue(currentTrack: Track) {
+        if (_arriveSessionState.value.isActive) return
         val state = playback.value
         val remainingUpcoming = (state.queue.size - 1 - state.currentIndex).coerceAtLeast(0)
         // Fetch more recommendations when 3 or fewer upcoming tracks remain
@@ -1904,6 +2053,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reorderQueueItem(fromIndex: Int, toIndex: Int) {
         audioEngine.reorderQueueItem(fromIndex, toIndex)
+        if (_arriveSessionState.value.isActive) scheduleArriveReplan(delayMs = 500L)
     }
 
     fun removeFromQueue(index: Int) {
@@ -1911,6 +2061,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         if (undo != null) {
             _queueUndoEvent.value = undo
         }
+        if (_arriveSessionState.value.isActive) scheduleArriveReplan(delayMs = 500L)
     }
 
     fun removeQueueItemsByIds(queueItemIds: Set<String>) {
@@ -1918,6 +2069,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         if (undo != null) {
             _queueUndoEvent.value = undo
         }
+        if (_arriveSessionState.value.isActive) scheduleArriveReplan(delayMs = 500L)
     }
 
     fun moveQueueItemsToTop(queueItemIds: Set<String>) {
@@ -1988,12 +2140,346 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun jumpToQueueIndex(index: Int) = audioEngine.jumpToQueueIndex(index, userInitiated = true)
+    fun jumpToQueueIndex(index: Int) {
+        audioEngine.jumpToQueueIndex(index, userInitiated = true)
+        if (_arriveSessionState.value.isActive) scheduleArriveReplan(delayMs = 450L)
+    }
     fun togglePlayPause() = audioEngine.togglePlayPause()
-    fun seekTo(ms: Long) = audioEngine.seekTo(ms)
+    fun seekTo(ms: Long) {
+        audioEngine.seekTo(ms)
+        if (_arriveSessionState.value.isActive) scheduleArriveReplan(delayMs = 450L)
+    }
     fun setVolume(volume: Float) = audioEngine.setVolume(volume)
-    fun skipNext() = audioEngine.skipNext()
-    fun skipPrevious() = audioEngine.skipPrevious()
+    fun skipNext() {
+        audioEngine.skipNext()
+        if (_arriveSessionState.value.isActive) scheduleArriveReplan(delayMs = 450L)
+    }
+    fun skipPrevious() {
+        audioEngine.skipPrevious()
+        if (_arriveSessionState.value.isActive) scheduleArriveReplan(delayMs = 450L)
+    }
+
+    // -------------------------------------------------------------------------
+    // Arrive on the Last Note
+    // -------------------------------------------------------------------------
+
+    private fun restoreArriveSessionOnStartup() {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshArrivePlayHistoryCache()
+            val saved = arriveSessionStore.load() ?: return@launch
+            val nowMs = System.currentTimeMillis()
+            if (saved.targetArrivalEpochMs <= nowMs) {
+                arriveSessionStore.clear()
+                return@launch
+            }
+            val remSec = ((saved.targetArrivalEpochMs - nowMs) / 1000L).coerceAtLeast(0L)
+            _arriveSessionState.value = ArriveSessionUiState(
+                isActive = true,
+                targetArrivalEpochMs = saved.targetArrivalEpochMs,
+                remainingSec = remSec,
+                finaleTrackId = saved.finaleTrackId,
+                sourceKind = saved.sourceKind,
+                sourcePlaylistId = saved.sourcePlaylistId
+            )
+            withContext(Dispatchers.Main) {
+                startArriveTicker()
+            }
+        }
+    }
+
+    private suspend fun refreshArrivePlayHistoryCache() {
+        val history = runCatching { database.shadeDao().getAllPlayHistorySnapshot() }.getOrDefault(emptyList())
+        val counts = HashMap<String, Int>()
+        val latestTrackById = LinkedHashMap<String, Track>()
+        for (entry in history) {
+            counts[entry.trackId] = (counts[entry.trackId] ?: 0) + 1
+            if (entry.trackId !in latestTrackById && entry.durationMs > 0L) {
+                latestTrackById[entry.trackId] = entry.toTrack()
+            }
+        }
+        cachedPlayCounts = counts
+        cachedMostPlayedTracks = latestTrackById.values
+            .sortedByDescending { counts[it.id] ?: 0 }
+    }
+
+    fun getArriveSourceTracks(
+        sourceKind: ArriveSourceKind,
+        playlistId: Long?
+    ): List<Track> {
+        val base = when (sourceKind) {
+            ArriveSourceKind.CURRENT_QUEUE -> playback.value.queue
+            ArriveSourceKind.PLAYLIST -> playlistId?.let { playlistTracks.value[it].orEmpty() }.orEmpty()
+            ArriveSourceKind.LIKED -> likedTracks.value
+            ArriveSourceKind.MOST_PLAYED -> cachedMostPlayedTracks.ifEmpty { recentHistory.value }
+        }
+        return base.filter { it.durationMs > 0L }.distinctBy { it.id }
+    }
+
+    fun computeArrivePreview(
+        targetDurationSec: Int,
+        sourceKind: ArriveSourceKind,
+        playlistId: Long?,
+        explicitFinaleTrackId: String?,
+        keepExtraRelated: Boolean = false
+    ) {
+        viewModelScope.launch {
+            if (cachedPlayCounts.isEmpty()) {
+                withContext(Dispatchers.IO) { refreshArrivePlayHistoryCache() }
+            }
+            val extra = if (keepExtraRelated) _arrivePreviewState.value.extraRelatedTracks else emptyList()
+            val pool = (getArriveSourceTracks(sourceKind, playlistId) + extra).distinctBy { it.id }
+            val speed = playback.value.playbackSpeed.coerceIn(0.5f, 2.0f)
+            val plan = withContext(Dispatchers.Default) {
+                ArriveOnLastNotePlanner.plan(
+                    candidates = pool,
+                    targetDurationSec = targetDurationSec,
+                    playbackSpeed = speed,
+                    crossfadeSec = ArriveOnLastNotePlanner.DEFAULT_CROSSFADE_SEC,
+                    explicitFinaleTrackId = explicitFinaleTrackId,
+                    playCounts = cachedPlayCounts
+                )
+            }
+            val endEpoch = System.currentTimeMillis() + plan.totalDurationSec * 1000L
+            _arrivePreviewState.value = ArrivePreviewUiState(
+                plan = plan,
+                expectedEndEpochMs = endEpoch,
+                isFillingRelated = false,
+                extraRelatedTracks = extra
+            )
+        }
+    }
+
+    fun fillArrivePreviewWithRelated(
+        targetDurationSec: Int,
+        sourceKind: ArriveSourceKind,
+        playlistId: Long?,
+        explicitFinaleTrackId: String?
+    ) {
+        val seed = getArriveSourceTracks(sourceKind, playlistId).firstOrNull()
+            ?: playback.value.currentTrack
+            ?: likedTracks.value.firstOrNull()
+            ?: return
+        _arrivePreviewState.update { it.copy(isFillingRelated = true) }
+        viewModelScope.launch {
+            val related = withContext(Dispatchers.IO) {
+                runCatching { repository.fetchSimilarTracks(seed, 30) }.getOrDefault(emptyList())
+            }.filter { it.durationMs > 0L }
+            val combinedExtra = (_arrivePreviewState.value.extraRelatedTracks + related).distinctBy { it.id }
+            _arrivePreviewState.update { it.copy(extraRelatedTracks = combinedExtra, isFillingRelated = false) }
+            computeArrivePreview(
+                targetDurationSec = targetDurationSec,
+                sourceKind = sourceKind,
+                playlistId = playlistId,
+                explicitFinaleTrackId = explicitFinaleTrackId,
+                keepExtraRelated = true
+            )
+        }
+    }
+
+    fun clearArrivePreview() {
+        _arrivePreviewState.value = ArrivePreviewUiState()
+    }
+
+    fun startArriveSession(
+        plan: ArrivePlanResult,
+        targetArrivalEpochMs: Long,
+        sourceKind: ArriveSourceKind,
+        playlistId: Long?
+    ) {
+        if (plan.tracks.isEmpty()) return
+        arriveExtraPoolTracks = _arrivePreviewState.value.extraRelatedTracks
+        arriveFadeOutTriggered = false
+        arrivePausedStartedAtMs = null
+        arriveNeedsReplanAfterResume = false
+
+        val nowMs = System.currentTimeMillis()
+        val safeTargetMs = targetArrivalEpochMs.coerceAtLeast(nowMs + 10_000L)
+        arriveSessionStore.save(
+            PersistedArriveSession(
+                targetArrivalEpochMs = safeTargetMs,
+                chosenTrackIds = plan.tracks.map { it.id },
+                finaleTrackId = plan.finaleTrackId,
+                sourceKind = sourceKind,
+                sourcePlaylistId = playlistId
+            )
+        )
+        _arriveSessionState.value = ArriveSessionUiState(
+            isActive = true,
+            targetArrivalEpochMs = safeTargetMs,
+            remainingSec = ((safeTargetMs - nowMs) / 1000L).coerceAtLeast(0L),
+            finaleTrackId = plan.finaleTrackId,
+            sourceKind = sourceKind,
+            sourcePlaylistId = playlistId
+        )
+        audioEngine.playQueue(
+            tracks = plan.tracks,
+            startIndex = 0,
+            userInitiated = true,
+            sourceLabel = "Arrive on the Last Note"
+        )
+        startArriveTicker()
+    }
+
+    fun adjustArriveSessionMinutes(deltaMinutes: Int) {
+        val cur = _arriveSessionState.value
+        if (!cur.isActive) return
+        val nowMs = System.currentTimeMillis()
+        val newTargetMs = (cur.targetArrivalEpochMs + deltaMinutes * 60_000L).coerceAtLeast(nowMs + 30_000L)
+        arriveFadeOutTriggered = false
+        _arriveSessionState.update {
+            it.copy(
+                targetArrivalEpochMs = newTargetMs,
+                remainingSec = ((newTargetMs - nowMs) / 1000L).coerceAtLeast(0L)
+            )
+        }
+        persistCurrentArriveSession()
+        scheduleArriveReplan(delayMs = 150L)
+    }
+
+    fun delayArriveForPause() {
+        val cur = _arriveSessionState.value
+        if (!cur.isActive || cur.pausedDurationSec <= 0L) return
+        val nowMs = System.currentTimeMillis()
+        val newTargetMs = cur.targetArrivalEpochMs + cur.pausedDurationSec * 1000L
+        arrivePausedStartedAtMs = if (cur.isPaused) nowMs else null
+        arriveNeedsReplanAfterResume = false
+        arriveFadeOutTriggered = false
+        _arriveSessionState.update {
+            it.copy(
+                targetArrivalEpochMs = newTargetMs,
+                remainingSec = ((newTargetMs - nowMs) / 1000L).coerceAtLeast(0L),
+                pausedDurationSec = 0L
+            )
+        }
+        persistCurrentArriveSession()
+        showToast("Arrival delayed by ${cur.pausedDurationSec}s")
+    }
+
+    fun cancelArriveSession() {
+        arriveTickJob?.cancel()
+        arriveTickJob = null
+        arriveReplanJob?.cancel()
+        arriveReplanJob = null
+        arriveFadeOutTriggered = false
+        arrivePausedStartedAtMs = null
+        arriveNeedsReplanAfterResume = false
+        arriveSessionStore.clear()
+        _arriveSessionState.value = ArriveSessionUiState()
+    }
+
+    private fun startArriveTicker() {
+        arriveTickJob?.cancel()
+        arriveTickJob = viewModelScope.launch {
+            while (isActive && _arriveSessionState.value.isActive) {
+                delay(1_000L)
+                val st = _arriveSessionState.value
+                if (!st.isActive) break
+                val nowMs = System.currentTimeMillis()
+                val remSec = ((st.targetArrivalEpochMs - nowMs) / 1000L).coerceAtLeast(0L)
+                val pb = playback.value
+                val isPlayingNow = pb.isPlaying
+
+                if (!isPlayingNow && !pb.isBuffering && !pb.isResolving) {
+                    val pausedStart = arrivePausedStartedAtMs ?: nowMs.also { arrivePausedStartedAtMs = it }
+                    val pausedSec = ((nowMs - pausedStart) / 1000L).coerceAtLeast(0L)
+                    if (pausedSec >= 30L) {
+                        arriveNeedsReplanAfterResume = true
+                    }
+                    _arriveSessionState.update {
+                        it.copy(
+                            remainingSec = remSec,
+                            isPaused = true,
+                            pausedDurationSec = pausedSec
+                        )
+                    }
+                } else {
+                    if (arriveNeedsReplanAfterResume) {
+                        arriveNeedsReplanAfterResume = false
+                        scheduleArriveReplan(delayMs = 200L)
+                    }
+                    arrivePausedStartedAtMs = null
+                    _arriveSessionState.update {
+                        it.copy(
+                            remainingSec = remSec,
+                            isPaused = false,
+                            pausedDurationSec = 0L
+                        )
+                    }
+
+                    // Fade out last song if it would run past arrival time
+                    if (!arriveFadeOutTriggered && remSec <= 4L && pb.currentTrack != null) {
+                        val trackRemMs = (pb.durationMs - playbackPositionMs.value).coerceAtLeast(0L)
+                        if (trackRemMs > 4_500L) {
+                            arriveFadeOutTriggered = true
+                            audioEngine.fadeOutAndPause(durationMs = (remSec.coerceAtLeast(1L) * 1000L).coerceAtMost(3_500L))
+                        }
+                    }
+                }
+
+                if (remSec <= 0L) {
+                    cancelArriveSession()
+                    break
+                }
+            }
+        }
+    }
+
+    private fun scheduleArriveReplan(delayMs: Long = 350L) {
+        if (!_arriveSessionState.value.isActive) return
+        arriveReplanJob?.cancel()
+        arriveReplanJob = viewModelScope.launch {
+            delay(delayMs)
+            val st = _arriveSessionState.value
+            if (!st.isActive) return@launch
+            val pb = playback.value
+            val currentTrack = pb.currentTrack ?: return@launch
+            val nowMs = System.currentTimeMillis()
+            val remSec = ((st.targetArrivalEpochMs - nowMs) / 1000L).toInt()
+            if (remSec <= 5) return@launch
+
+            val pool = (
+                getArriveSourceTracks(st.sourceKind, st.sourcePlaylistId) +
+                    pb.queue.drop(pb.currentIndex + 1) +
+                    arriveExtraPoolTracks
+                ).distinctBy { it.id }
+
+            val replanned = withContext(Dispatchers.Default) {
+                ArriveOnLastNotePlanner.replanRemaining(
+                    currentTrack = currentTrack,
+                    currentPositionMs = playbackPositionMs.value,
+                    remainingTargetSec = remSec,
+                    poolCandidates = pool,
+                    playbackSpeed = pb.playbackSpeed.coerceIn(0.5f, 2.0f),
+                    crossfadeSec = ArriveOnLastNotePlanner.DEFAULT_CROSSFADE_SEC,
+                    explicitFinaleTrackId = st.finaleTrackId,
+                    playCounts = cachedPlayCounts
+                )
+            }
+            // Replace ONLY upcoming tracks — never cut the currently playing song
+            audioEngine.replaceUpcomingForArrive(replanned.tracks)
+            persistCurrentArriveSession()
+        }
+    }
+
+    private fun persistCurrentArriveSession() {
+        val st = _arriveSessionState.value
+        if (!st.isActive) return
+        val pb = playback.value
+        val upcomingAndCurrentIds = if (pb.currentIndex in pb.queue.indices) {
+            pb.queue.drop(pb.currentIndex).map { it.id }
+        } else {
+            pb.queue.map { it.id }
+        }
+        arriveSessionStore.save(
+            PersistedArriveSession(
+                targetArrivalEpochMs = st.targetArrivalEpochMs,
+                chosenTrackIds = upcomingAndCurrentIds,
+                finaleTrackId = st.finaleTrackId,
+                sourceKind = st.sourceKind,
+                sourcePlaylistId = st.sourcePlaylistId
+            )
+        )
+    }
     fun toggleShuffle() = audioEngine.toggleShuffle()
     fun cycleRepeatMode() = audioEngine.cycleRepeatMode()
     fun setSleepTimer(minutes: Int) {
@@ -2248,9 +2734,103 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playWeightedShuffle(tracks: List<Track>, playCounts: Map<String, Int>) {
         if (tracks.isEmpty()) return
-        val shuffled = SmartPlaylistEngine.weightedShuffle(tracks, playCounts)
-        playCollectionTrack(shuffled.first(), shuffled)
+        val weighted = SmartPlaylistEngine.weightedShuffle(tracks, playCounts)
+        val finalOrder = if (settings.value.skipMemoryEnabled && weighted.size > 1) {
+            val nowMs = System.currentTimeMillis()
+            val slot = SkipMemoryTimeSlot.fromHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+            val res = SkipMemoryEngine.orderBySkipMemory(
+                items = weighted,
+                trackIdOf = { it.id },
+                entryProvider = { skipMemoryStore.get(it) },
+                slot = slot,
+                nowMs = nowMs
+            )
+            skipMemorySurpriseTrackIds.addAll(res.surpriseTrackIds)
+            res.ordered
+        } else {
+            weighted
+        }
+        playCollectionTrack(finalOrder.first(), finalOrder)
         showToast("Weighted shuffle by plays")
+    }
+
+    // -------------------------------------------------------------------------
+    // Skip Memory
+    // -------------------------------------------------------------------------
+
+    fun setSkipMemoryEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefs.setSkipMemoryEnabled(enabled)
+    }
+
+    fun getWhyThisSong(track: Track): String {
+        val nowMs = System.currentTimeMillis()
+        val slot = SkipMemoryTimeSlot.fromHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+        return SkipMemoryEngine.explainTrack(
+            entry = skipMemoryStore.get(track.id),
+            slot = slot,
+            nowMs = nowMs,
+            wasSurprisePick = track.id in skipMemorySurpriseTrackIds,
+            wasChosenByHand = activeTrackedTrack?.id == track.id && activeTrackedOrigin == PlayOrigin.SEARCH
+        )
+    }
+
+    fun skipMemoryPlayItMore(track: Track) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val slot = SkipMemoryTimeSlot.fromHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+            skipMemoryStore.record(
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                slot = slot,
+                isFullPlay = true,
+                weight = 1.5
+            )
+        }
+        showToast("Got it — we'll play this more ${SkipMemoryTimeSlot.fromHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)).phrase}")
+    }
+
+    fun skipMemoryNotNow(track: Track) {
+        skipMemoryIgnoreTrackId = track.id
+        viewModelScope.launch(Dispatchers.IO) {
+            val slot = SkipMemoryTimeSlot.fromHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+            skipMemoryStore.record(
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                slot = slot,
+                isFullPlay = false,
+                weight = 1.0
+            )
+        }
+        if (playback.value.currentTrack?.id == track.id) {
+            audioEngine.skipNext()
+        }
+    }
+
+    fun getSkipMemoryLearnedEntries(): List<SkipMemoryEntry> = skipMemoryStore.getAllSnapshot()
+
+    fun resetSkipMemory() {
+        skipMemoryStore.resetAll()
+        skipMemorySurpriseTrackIds.clear()
+        showToast("Skip Memory reset")
+    }
+
+    // -------------------------------------------------------------------------
+    // Living Cover
+    // -------------------------------------------------------------------------
+
+    fun setLivingCoverEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefs.setLivingCoverEnabled(enabled)
+    }
+
+    fun setLivingCoverAudioTapActive(active: Boolean) {
+        audioEngine.setAudioBandTapActive(active)
+    }
+
+    fun readAudioBandLevels(): AudioBandLevels = audioEngine.readAudioBandLevels()
+
+    fun notifyLivingCoverSaved(success: Boolean) {
+        showToast(if (success) "Saved Living Cover to Pictures/JellyBeat" else "Could not save Living Cover image")
     }
 
     private suspend fun refreshSmartPlaylistInternal(config: SmartPlaylistConfig, silent: Boolean) {

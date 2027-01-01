@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -77,6 +79,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +91,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.audio.AudioBandLevels
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.sin
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -1159,6 +1169,11 @@ fun TrackOptionsSheet(
     onTogglePinSmart: (() -> Unit)? = null,
     onExcludeSmart: (() -> Unit)? = null,
     onNotInterested: (() -> Unit)? = null,
+    isDisliked: Boolean = false,
+    onDislikeTrack: (() -> Unit)? = null,
+    eqEnabled: Boolean = false,
+    onOpenEqualizer: (() -> Unit)? = null,
+    onWhyThisSong: (() -> Unit)? = null,
     currentLanguage: TrackLanguage = track.language,
     onReportWrongLanguage: ((TrackLanguage) -> Unit)? = null
 ) {
@@ -1266,6 +1281,32 @@ fun TrackOptionsSheet(
                 highlighted = isLiked,
                 onClick = { onToggleLike(); onDismiss() }
             )
+            onDislikeTrack?.let { dislike ->
+                SheetActionItem(
+                    icon = if (isDisliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                    label = if (isDisliked) "Disliked" else "Dislike",
+                    tint = if (isDisliked) effectiveAccent else titleColor,
+                    highlighted = isDisliked,
+                    onClick = { dislike(); onDismiss() }
+                )
+            }
+            onOpenEqualizer?.let { openEq ->
+                SheetActionItem(
+                    icon = Icons.Rounded.Equalizer,
+                    label = if (eqEnabled) "Equalizer (On)" else "Equalizer",
+                    tint = if (eqEnabled) effectiveAccent else titleColor,
+                    highlighted = eqEnabled,
+                    onClick = { onDismiss(); openEq() }
+                )
+            }
+            onWhyThisSong?.let { openWhy ->
+                SheetActionItem(
+                    icon = Icons.Rounded.Insights,
+                    label = "Why this song?",
+                    tint = titleColor,
+                    onClick = { onDismiss(); openWhy() }
+                )
+            }
             if (track.source == TrackSource.MUSIC_CATALOG) {
                 when {
                     downloadTask != null -> {

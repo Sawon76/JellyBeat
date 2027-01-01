@@ -44,7 +44,7 @@ data class DockSpec(
     val dockHeight: Dp = 54.dp,
     val dockCornerRadius: Dp = 27.dp,
     val horizontalMargin: Dp = 20.dp,
-    val bottomMargin: Dp = 10.dp,
+    val bottomMargin: Dp = 4.dp,
     val compactTabSlotWidth: Dp = 80.dp,
     val iconSize: Dp = 21.dp,
     val avatarSize: Dp = 23.dp,

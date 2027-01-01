@@ -98,6 +98,11 @@ import com.example.model.Track
 import com.example.ui.ShadeViewModel
 import com.example.share.JellyBeatPlaylistShare
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.ArriveActiveControlSheet
+import com.example.ui.components.ArriveSetupBottomSheet
+import com.example.ui.components.HomeBottomWaveVisualizer
+import com.example.ui.components.SkipMemoryLearnedSheet
+import com.example.ui.components.WhyThisSongSheet
 import com.example.ui.components.AppWindowClass
 import com.example.ui.components.ArtistDetailSheet
 import com.example.ui.components.DockDestination
@@ -270,6 +275,9 @@ fun ShadeTubeApp(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val listenTogetherState by viewModel.listenTogether.collectAsStateWithLifecycle()
+    val stepSyncState by viewModel.stepSyncState.collectAsStateWithLifecycle()
+    val arriveSessionState by viewModel.arriveSessionState.collectAsStateWithLifecycle()
+    val arrivePreviewState by viewModel.arrivePreviewState.collectAsStateWithLifecycle()
     val queueState by viewModel.queueState.collectAsStateWithLifecycle()
     val pendingPlaylistTrack by viewModel.pendingPlaylistPickerTrack.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
@@ -360,6 +368,10 @@ fun ShadeTubeApp(
         var showMiniQueueSheet by rememberSaveable { mutableStateOf(false) }
         var showListenIdentifySheet by remember { mutableStateOf(false) }
         var showListenTogetherSheet by remember { mutableStateOf(false) }
+        var showArriveSetupSheet by remember { mutableStateOf(false) }
+        var showArriveControlSheet by remember { mutableStateOf(false) }
+        var whyThisSongTrack by remember { mutableStateOf<Track?>(null) }
+        var showSkipMemoryLearnedSheet by remember { mutableStateOf(false) }
         var showImportPlaylistSheet by remember { mutableStateOf(false) }
         var showOfflineImportSheet by remember { mutableStateOf(false) }
         var createPlaylistTriggerNonce by remember { mutableStateOf(0) }
@@ -777,7 +789,12 @@ fun ShadeTubeApp(
                                                 onOpenEqualizer = { navController.navigate(ROUTE_EQUALIZER) },
                                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
                                                 hasAppUpdate = updateState.availableUpdate != null,
-                                                openCreatePlaylistNonce = createPlaylistTriggerNonce
+                                                openCreatePlaylistNonce = createPlaylistTriggerNonce,
+                                                arriveSessionState = arriveSessionState,
+                                                onOpenArriveWithMusic = {
+                                                    if (arriveSessionState.isActive) showArriveControlSheet = true
+                                                    else showArriveSetupSheet = true
+                                                }
                                             )
                                         }
                                     }
@@ -816,6 +833,12 @@ fun ShadeTubeApp(
                                     onToggleDataSaver = viewModel::setDataSaverEnabled,
                                     onToggleHideShortSongs = viewModel::setHideShortSongsEnabled,
                                     onSelectMinSongDurationMs = viewModel::setMinSongDurationMs,
+                                    isStepSensorAvailable = stepSyncState.isSensorAvailable,
+                                    onToggleStepSyncSpeedNudge = viewModel::setStepSyncSpeedNudgeEnabled,
+                                    onToggleSkipMemory = viewModel::setSkipMemoryEnabled,
+                                    onViewSkipMemoryLearned = { showSkipMemoryLearnedSheet = true },
+                                    onResetSkipMemory = viewModel::resetSkipMemory,
+                                    onToggleLivingCover = viewModel::setLivingCoverEnabled,
                                     appCacheBytes = appCacheBytes,
                                     onRefreshAppCacheSize = viewModel::refreshAppCacheSize,
                                     onClearAppCache = viewModel::clearAppCache,
@@ -986,6 +1009,18 @@ fun ShadeTubeApp(
                                             )
                                         )
                                 )
+                                if (showPrimaryNav && !showNowPlaying) {
+                                    HomeBottomWaveVisualizer(
+                                        isPlaying = playback.isPlaying,
+                                        artworkUrl = playback.currentTrack?.artworkUrl.orEmpty(),
+                                        readAudioBandLevels = viewModel::readAudioBandLevels,
+                                        onAudioTapActiveChanged = viewModel::setLivingCoverAudioTapActive,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(navBarBottom + 96.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -1101,7 +1136,20 @@ fun ShadeTubeApp(
                     downloadProgress = playback.currentTrack?.id?.let { activeDownloads[it]?.progress },
                     onToggleDownload = viewModel::toggleDownload,
                     listenTogetherState = listenTogetherState,
-                    onOpenListenTogether = { showListenTogetherSheet = true }
+                    onOpenListenTogether = { showListenTogetherSheet = true },
+                    stepSyncState = stepSyncState,
+                    onToggleStepSync = { enabled -> viewModel.setStepSyncEnabled(enabled) },
+                    onStepSyncPermissionDenied = viewModel::reportStepSyncPermissionDenied,
+                    onDismissStepSyncMessage = viewModel::clearStepSyncStatusMessage,
+                    onToggleStepSyncSpeedNudge = viewModel::setStepSyncSpeedNudgeEnabled,
+                    onSelectStepSyncPlaylist = viewModel::selectStepSyncPlaylist,
+                    arriveSessionState = arriveSessionState,
+                    onOpenArriveWithMusic = { showArriveSetupSheet = true },
+                    onOpenArriveControls = { showArriveControlSheet = true },
+                    readAudioBandLevels = viewModel::readAudioBandLevels,
+                    onLivingCoverAudioTapActive = viewModel::setLivingCoverAudioTapActive,
+                    onToggleLivingCover = viewModel::setLivingCoverEnabled,
+                    onLivingCoverSaved = viewModel::notifyLivingCoverSaved
                 )
             }
 
@@ -1218,6 +1266,16 @@ fun ShadeTubeApp(
                         isPinnedInSmartDownloads = tr.id in settings.pinnedSmartTrackIds,
                         onTogglePinSmart = { viewModel.togglePinSmartTrack(tr) },
                         onExcludeSmart = { viewModel.blockSmartTrack(tr) },
+                        isDisliked = tr.id in settings.blockedSmartTrackIds,
+                        onDislikeTrack = { viewModel.dislikeTrack(tr) },
+                        eqEnabled = settings.eqEnabled,
+                        onOpenEqualizer = {
+                            showNowPlaying = false
+                            navController.navigate(ROUTE_EQUALIZER)
+                        },
+                        onWhyThisSong = if (settings.skipMemoryEnabled) {
+                            { whyThisSongTrack = tr }
+                        } else null,
                         currentLanguage = resolvedLang,
                         onNotInterested = { viewModel.markNotInterested(tr) },
                         onReportWrongLanguage = { chosen ->
@@ -1349,6 +1407,69 @@ fun ShadeTubeApp(
                         onDismiss = { showListenTogetherSheet = false }
                     )
                 }
+            }
+
+            if (showArriveSetupSheet) {
+                ArriveSetupBottomSheet(
+                    playlists = playlists,
+                    previewState = arrivePreviewState,
+                    sourceTracksProvider = viewModel::getArriveSourceTracks,
+                    onRequestPreview = { sec, src, plId, finaleId ->
+                        viewModel.computeArrivePreview(
+                            targetDurationSec = sec,
+                            sourceKind = src,
+                            playlistId = plId,
+                            explicitFinaleTrackId = finaleId
+                        )
+                    },
+                    onFillWithRelated = { sec, src, plId, finaleId ->
+                        viewModel.fillArrivePreviewWithRelated(
+                            targetDurationSec = sec,
+                            sourceKind = src,
+                            playlistId = plId,
+                            explicitFinaleTrackId = finaleId
+                        )
+                    },
+                    onStart = { plan, targetEpochMs, src, plId ->
+                        viewModel.startArriveSession(plan, targetEpochMs, src, plId)
+                    },
+                    onDismiss = {
+                        showArriveSetupSheet = false
+                        viewModel.clearArrivePreview()
+                    }
+                )
+            }
+
+            if (showArriveControlSheet && arriveSessionState.isActive) {
+                ArriveActiveControlSheet(
+                    state = arriveSessionState,
+                    onAdjustMinutes = viewModel::adjustArriveSessionMinutes,
+                    onDelayForPause = viewModel::delayArriveForPause,
+                    onCancel = viewModel::cancelArriveSession,
+                    onDismiss = { showArriveControlSheet = false }
+                )
+            }
+
+            whyThisSongTrack?.let { tr ->
+                val reason = remember(tr.id) { viewModel.getWhyThisSong(tr) }
+                WhyThisSongSheet(
+                    track = tr,
+                    reasonLine = reason,
+                    onPlayItMore = { viewModel.skipMemoryPlayItMore(tr) },
+                    onNotNow = { viewModel.skipMemoryNotNow(tr) },
+                    onDismiss = { whyThisSongTrack = null }
+                )
+            }
+
+            if (showSkipMemoryLearnedSheet) {
+                val learned = remember(showSkipMemoryLearnedSheet) {
+                    viewModel.getSkipMemoryLearnedEntries()
+                }
+                SkipMemoryLearnedSheet(
+                    entries = learned,
+                    onResetAll = viewModel::resetSkipMemory,
+                    onDismiss = { showSkipMemoryLearnedSheet = false }
+                )
             }
         }
     }

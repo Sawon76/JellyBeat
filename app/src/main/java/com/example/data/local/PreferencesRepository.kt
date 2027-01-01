@@ -89,6 +89,9 @@ data class UserSettings(
     val hideShortSongsEnabled: Boolean = true,
     val minSongDurationMs: Long = ShortSongFilter.MIN_SONG_DURATION_MS,
     val smartSleepLastMinutes: Int = SmartSleepRules.DEFAULT_MINUTES,
+    val stepSyncSpeedNudgeEnabled: Boolean = false,
+    val skipMemoryEnabled: Boolean = true,
+    val livingCoverEnabled: Boolean = false,
     val appIconPreset: AppIconPreset = AppIconPreset.DEFAULT
 )
 
@@ -147,6 +150,9 @@ class PreferencesRepository(private val context: Context) {
         val HIDE_SHORT_SONGS_ENABLED = booleanPreferencesKey("hide_short_songs_enabled")
         val MIN_SONG_DURATION_MS = longPreferencesKey("min_song_duration_ms")
         val SMART_SLEEP_LAST_MINUTES = intPreferencesKey("smart_sleep_last_minutes")
+        val STEP_SYNC_SPEED_NUDGE = booleanPreferencesKey("step_sync_speed_nudge")
+        val SKIP_MEMORY_ENABLED = booleanPreferencesKey("skip_memory_enabled")
+        val LIVING_COVER_ENABLED = booleanPreferencesKey("living_cover_enabled")
         val APP_ICON = stringPreferencesKey("app_icon_preset")
         val LISTEN_TOGETHER_ROOM_KEY = stringPreferencesKey("listen_together_room_key")
         val LISTEN_TOGETHER_IS_OWNER = booleanPreferencesKey("listen_together_is_owner")
@@ -246,6 +252,9 @@ class PreferencesRepository(private val context: Context) {
             smartSleepLastMinutes = SmartSleepRules.snapMinutes(
                 (prefs[Keys.SMART_SLEEP_LAST_MINUTES] ?: SmartSleepRules.DEFAULT_MINUTES).toFloat()
             ),
+            stepSyncSpeedNudgeEnabled = prefs[Keys.STEP_SYNC_SPEED_NUDGE] ?: false,
+            skipMemoryEnabled = prefs[Keys.SKIP_MEMORY_ENABLED] ?: true,
+            livingCoverEnabled = prefs[Keys.LIVING_COVER_ENABLED] ?: false,
             appIconPreset = AppIconPreset.fromId(prefs[Keys.APP_ICON] ?: AppIconPreset.DEFAULT.id)
         )
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
@@ -321,6 +330,18 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSmartSleepLastMinutes(minutes: Int) {
         val snapped = SmartSleepRules.snapMinutes(minutes.toFloat())
         context.shadeDataStore.edit { it[Keys.SMART_SLEEP_LAST_MINUTES] = snapped }
+    }
+
+    suspend fun setStepSyncSpeedNudgeEnabled(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.STEP_SYNC_SPEED_NUDGE] = enabled }
+    }
+
+    suspend fun setSkipMemoryEnabled(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.SKIP_MEMORY_ENABLED] = enabled }
+    }
+
+    suspend fun setLivingCoverEnabled(enabled: Boolean) {
+        context.shadeDataStore.edit { it[Keys.LIVING_COVER_ENABLED] = enabled }
     }
 
     suspend fun saveListenTogetherRoom(roomKey: String, isOwner: Boolean, expiresAtMs: Long) {

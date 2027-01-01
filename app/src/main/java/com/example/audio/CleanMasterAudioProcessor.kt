@@ -51,6 +51,13 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
     private var liveScratch16: ShortArray = ShortArray(0)
     private var liveScratchFloat: FloatArray = FloatArray(0)
 
+    // Optional live 30s onset-autocorrelation BPM tap for Step Sync (freed immediately after 30s)
+    @Volatile
+    private var liveBpmTrackId: String? = null
+    @Volatile
+    private var liveBpmCallback: ((trackId: String, bpm: Float) -> Unit)? = null
+    private var liveBpmEstimator: BpmEstimator? = null
+
     /**
      * Sets the Constant Volume normalization gain in dB (can be negative or positive, already
      * peak-protected by [LoudnessNormalizerService.computeSafeGainDb]).
@@ -82,6 +89,25 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
         liveMeter = null
     }
 
+    /**
+     * Starts a lightweight in-memory 30-second BPM estimate on the live decoded PCM stream
+     * for Step Sync (zero extra downloads, freed immediately after ~30s).
+     */
+    fun startLiveBpmEstimate(
+        trackId: String,
+        onBpmReady: (trackId: String, bpm: Float) -> Unit
+    ) {
+        liveBpmCallback = onBpmReady
+        liveBpmTrackId = trackId
+        liveBpmEstimator = null
+    }
+
+    fun cancelLiveBpmEstimate() {
+        liveBpmTrackId = null
+        liveBpmCallback = null
+        liveBpmEstimator = null
+    }
+
     private fun recomputeTargetGain() {
         val totalDb = normalizationGainDb - BASE_HEADROOM_DB
         targetLinearGain = 10.0.pow(totalDb / 20.0).toFloat().coerceIn(MIN_LINEAR_GAIN, MAX_LINEAR_GAIN)
@@ -93,6 +119,7 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
                 currentSampleRate = inputAudioFormat.sampleRate.coerceIn(8_000, 192_000)
                 currentChannels = inputAudioFormat.channelCount.coerceIn(1, 8)
                 liveMeter = null
+                liveBpmEstimator = null
                 inputAudioFormat
             }
             else -> AudioProcessor.AudioFormat.NOT_SET
@@ -111,6 +138,7 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
         lastAppliedTarget = targetLinearGain
         rampStepPerSample = 0f
         liveMeter = null
+        liveBpmEstimator = null
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -134,11 +162,12 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
         var gain = currentGain
         val step = rampStepPerSample
         val trackIdForMeter = liveEstimateTrackId
+        val trackIdForBpm = liveBpmTrackId
 
         when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_16BIT -> {
                 val sampleCount = remaining / 2
-                val metering = trackIdForMeter != null
+                val metering = trackIdForMeter != null || trackIdForBpm != null
                 if (metering && liveScratch16.size < sampleCount) {
                     liveScratch16 = ShortArray(sampleCount)
                 }
@@ -156,13 +185,16 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
                     val outSample = (limited * SHORT_MAX_SAFE).toInt().coerceIn(-32767, 32767).toShort()
                     outputBuffer.putShort(outSample)
                 }
-                if (metering) {
-                    feedLiveMeter16(trackIdForMeter!!, liveScratch16, sampleCount)
+                if (trackIdForMeter != null) {
+                    feedLiveMeter16(trackIdForMeter, liveScratch16, sampleCount)
+                }
+                if (trackIdForBpm != null) {
+                    feedLiveBpm16(trackIdForBpm, liveScratch16, sampleCount)
                 }
             }
             C.ENCODING_PCM_FLOAT -> {
                 val sampleCount = remaining / 4
-                val metering = trackIdForMeter != null
+                val metering = trackIdForMeter != null || trackIdForBpm != null
                 if (metering && liveScratchFloat.size < sampleCount) {
                     liveScratchFloat = FloatArray(sampleCount)
                 }
@@ -177,8 +209,11 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
                     if (metering) liveScratchFloat[i] = raw
                     outputBuffer.putFloat(softLimit(raw * gain))
                 }
-                if (metering) {
-                    feedLiveMeterFloat(trackIdForMeter!!, liveScratchFloat, sampleCount)
+                if (trackIdForMeter != null) {
+                    feedLiveMeterFloat(trackIdForMeter, liveScratchFloat, sampleCount)
+                }
+                if (trackIdForBpm != null) {
+                    feedLiveBpmFloat(trackIdForBpm, liveScratchFloat, sampleCount)
                 }
             }
             else -> {
@@ -215,6 +250,35 @@ class CleanMasterAudioProcessor : BaseAudioProcessor() {
         val lufs = meter.computeIntegratedLufs() ?: return
         val peak = meter.maxPeakLinear.coerceAtLeast(0.01f)
         cb?.invoke(trackId, lufs, peak)
+    }
+
+    private fun feedLiveBpm16(trackId: String, samples: ShortArray, count: Int) {
+        val est = liveBpmEstimator
+            ?: BpmEstimator(currentSampleRate, currentChannels, BpmEstimator.DEFAULT_MAX_SECONDS)
+                .also { liveBpmEstimator = it }
+        est.processPcm16(samples, count)
+        if (est.isFull) {
+            finishLiveBpmEstimate(trackId, est)
+        }
+    }
+
+    private fun feedLiveBpmFloat(trackId: String, samples: FloatArray, count: Int) {
+        val est = liveBpmEstimator
+            ?: BpmEstimator(currentSampleRate, currentChannels, BpmEstimator.DEFAULT_MAX_SECONDS)
+                .also { liveBpmEstimator = it }
+        est.processPcmFloat(samples, count)
+        if (est.isFull) {
+            finishLiveBpmEstimate(trackId, est)
+        }
+    }
+
+    private fun finishLiveBpmEstimate(trackId: String, estimator: BpmEstimator) {
+        val cb = liveBpmCallback
+        liveBpmTrackId = null
+        liveBpmCallback = null
+        liveBpmEstimator = null
+        val bpm = estimator.estimateBpm() ?: return
+        cb?.invoke(trackId, bpm)
     }
 
     /**
