@@ -1771,6 +1771,11 @@ class ShadeAudioEngine private constructor(
     private fun startPositionTicker() {
         positionJob?.cancel()
         positionJob = scope.launch {
+            var eofStallKey: String? = null
+            var eofLastPosMs = -1L
+            var eofStallStartElapsedMs = 0L
+            var eofHandledKey: String? = null
+
             while (isActive) {
                 val current = _state.value
                 val player = activePlayer
@@ -1793,6 +1798,40 @@ class ShadeAudioEngine private constructor(
                     // Check if it's time to merge the last few seconds into the preloaded next track
                     maybeTriggerAutoCrossfade(pos, dur)
 
+                    // Self-heal if AudioTrack drain hangs at EOF in STATE_READY (e.g. WSA / emulator / HAL quirk)
+                    // where ExoPlayer never transitions to STATE_ENDED and stays at duration with isPlaying == true.
+                    val trackKey = "${current.currentTrack.id}_${activeDeck}_${current.currentIndex}"
+                    val nearEof = player.isPlaying &&
+                        !isCrossfading &&
+                        !isPauseFading &&
+                        !current.isResolving &&
+                        dur >= 5_000L &&
+                        (dur - pos) <= EOF_STALL_WINDOW_MS
+                    if (nearEof) {
+                        if (eofStallKey != trackKey || pos > eofLastPosMs + 50L) {
+                            eofStallKey = trackKey
+                            eofLastPosMs = pos
+                            eofStallStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+                        } else if (eofHandledKey != trackKey &&
+                            (android.os.SystemClock.elapsedRealtime() - eofStallStartElapsedMs) >= EOF_STALL_TIMEOUT_MS
+                        ) {
+                            eofHandledKey = trackKey
+                            eofStallKey = null
+                            eofLastPosMs = -1L
+                            eofStallStartElapsedMs = 0L
+                            handleTrackEnded()
+                            delay(250L)
+                            continue
+                        }
+                    } else {
+                        eofStallKey = null
+                        eofLastPosMs = -1L
+                        eofStallStartElapsedMs = 0L
+                        if (eofHandledKey == trackKey && dur > 0L && pos < dur - 2_000L) {
+                            eofHandledKey = null
+                        }
+                    }
+
                     // Periodically save playback state so closing/swiping away the app remembers the last track
                     if (player.isPlaying) {
                         persistLastPlaybackAsync(force = false)
@@ -1804,8 +1843,15 @@ class ShadeAudioEngine private constructor(
                     player.playbackState == Player.STATE_ENDED &&
                     (current.isPlaying || player.playWhenReady)
                 ) {
+                    eofStallKey = null
+                    eofLastPosMs = -1L
+                    eofStallStartElapsedMs = 0L
                     // Self-heal if STATE_ENDED fired during a crossfade or emulator audio drain quirk
                     handleTrackEnded()
+                } else {
+                    eofStallKey = null
+                    eofLastPosMs = -1L
+                    eofStallStartElapsedMs = 0L
                 }
                 delay(250L)
             }
@@ -3778,6 +3824,8 @@ class ShadeAudioEngine private constructor(
         private const val MAX_CONSECUTIVE_UNPLAYABLE_SKIPS = 10
         private const val MAX_TRY_HARD_PIPED_VIDEOS = 3
         private const val BUFFERING_STALL_TIMEOUT_MS = 11_000L
+        private const val EOF_STALL_WINDOW_MS = 1_000L
+        private const val EOF_STALL_TIMEOUT_MS = 1_250L
 
         @Volatile
         private var instance: ShadeAudioEngine? = null

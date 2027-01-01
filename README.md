@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v8.0.0%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v8.0.1%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-8.0.0-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-8.0.1-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,12 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v8.0.0** (latest update: **Step Sync, Arrive on the Last Note, Skip Memory, Living Cover, Beat-Reactive Visualizers, and Playback Stability Fixes**):*
+*Everything included up to **v8.0.1** (latest update: **Auto-Advance & End-of-Track Playback Reliability Fix**):*
+
+### 🚀 Highlights in v8.0.1
+- **Auto-Advance Reliability Fix:** Fixed an issue where playback could stay stuck at the end of a song instead of automatically advancing to the next queued track
+- **End-of-Track Stall Watchdog:** Added automatic recovery when `AudioTrack` drain hangs at EOF on WSA, emulators, or certain device HALs
+- **Safe Repeat & Sleep Transitions:** Preserved single-fire end-of-track handling across Repeat One, Smart Sleep, and Listen Together
 
 ### 🚀 Highlights in v8.0.0
 - **Step Sync:** Matches upcoming songs to your walking or running pace using on-device BPM analysis and optional ±4% pitch-locked speed nudging
@@ -150,7 +155,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 No building required — ready-to-install APKs are published directly in [**GitHub Releases**](https://github.com/Sawon76/JellyBeat/releases/latest):
 
-1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository to download the latest **`JellyBeat v_8.0.0.apk`**.
+1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository to download the latest **`JellyBeat v_8.0.1.apk`**.
 2. Open the downloaded `.apk` on your Android device and tap **Install** *(allow "Install unknown apps" if prompted by Android)*.
 3. Once installed, JellyBeat also supports **in-app update checks** so staying on the latest release is effortless.
 
@@ -165,5 +170,5 @@ No building required — ready-to-install APKs are published directly in [**GitH
 ---
 
 <div align="center">
-  <sub>Made with ❤️ for music lovers · <b>JellyBeat v8.0.0</b></sub>
+  <sub>Made with ❤️ for music lovers · <b>JellyBeat v8.0.1</b></sub>
 </div>
