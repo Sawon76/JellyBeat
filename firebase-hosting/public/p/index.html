@@ -138,6 +138,7 @@
     (function () {
       const APP_PACKAGE = "com.jelly.beat";
       const LINK_DOMAIN = "jellybeat-38cf5.web.app";
+      const RTDB_BASE = "https://jellybeat-38cf5-default-rtdb.asia-southeast1.firebasedatabase.app";
       const DOWNLOAD_URL = "https://github.com/Sawon76/JellyBeat/releases/latest";
       const MAX_PREVIEW_TRACKS = 10;
       const MAX_ENCODED_CHARS = 8000;
@@ -204,8 +205,114 @@
         return new TextDecoder("utf-8").decode(merged);
       }
 
+      function renderPlaylist(obj) {
+        if (obj.f !== "jellybeat-playlist") {
+          showError("Unsupported playlist format.");
+          return;
+        }
+        if (typeof obj.v === "number" && obj.v > 1) {
+          showError("Please update JellyBeat to open this playlist.");
+          return;
+        }
+        const name = String(obj.n || "Shared Playlist");
+        const tracks = Array.isArray(obj.tr) ? obj.tr : [];
+        titleEl.textContent = name;
+        metaEl.textContent = tracks.length + " song" + (tracks.length === 1 ? "" : "s") + " · Tap Open in JellyBeat to preview & import";
+
+        const slice = tracks.slice(0, MAX_PREVIEW_TRACKS);
+        for (const tr of slice) {
+          const li = document.createElement("li");
+          li.className = "track";
+          const t = document.createElement("div");
+          t.className = "track-title";
+          t.textContent = String(tr.t || "Untitled");
+          const a = document.createElement("div");
+          a.className = "track-artist";
+          a.textContent = String(tr.a || "Unknown artist");
+          li.appendChild(t);
+          li.appendChild(a);
+          listEl.appendChild(li);
+        }
+        if (tracks.length > MAX_PREVIEW_TRACKS) {
+          const more = document.createElement("li");
+          more.className = "track";
+          more.textContent = "+ " + (tracks.length - MAX_PREVIEW_TRACKS) + " more song(s)";
+          listEl.appendChild(more);
+        }
+      }
+
+      async function initShortLink(shortId, keyB64) {
+        const fallbackUrl = encodeURIComponent(DOWNLOAD_URL);
+        openBtn.href =
+          "intent://" + LINK_DOMAIN + "/p?id=" + encodeURIComponent(shortId) + "#k=" + encodeURIComponent(keyB64) +
+          "#Intent;scheme=https;package=" + APP_PACKAGE +
+          ";S.browser_fallback_url=" + fallbackUrl + ";end";
+
+        if (!/^[A-Za-z0-9]{8,16}$/.test(shortId) || !/^[A-Za-z0-9\-_]{22,44}$/.test(keyB64)) {
+          showError("This encrypted playlist link looks invalid or incomplete.");
+          return;
+        }
+
+        try {
+          const resp = await fetch(RTDB_BASE + "/sharedLinks/" + encodeURIComponent(shortId) + ".json");
+          if (!resp.ok) {
+            showError("This shared playlist link has expired or could not be found.");
+            return;
+          }
+          const rec = await resp.json();
+          if (!rec || !rec.iv || !rec.ct) {
+            showError("This shared playlist link has expired or could not be found.");
+            return;
+          }
+          if (typeof rec.expiresAt === "number" && Date.now() > rec.expiresAt) {
+            showError("This shared playlist link has expired.");
+            return;
+          }
+          if (!window.crypto || !window.crypto.subtle) {
+            titleEl.textContent = "Encrypted JellyBeat Playlist";
+            metaEl.textContent = "Tap 'Open in JellyBeat' to decrypt and import this playlist.";
+            return;
+          }
+          const keyBytes = b64UrlToBytes(keyB64);
+          const ivBytes = b64UrlToBytes(rec.iv);
+          const ctBytes = b64UrlToBytes(rec.ct);
+          const cryptoKey = await crypto.subtle.importKey(
+            "raw",
+            keyBytes,
+            { name: "AES-GCM" },
+            false,
+            ["decrypt"]
+          );
+          const plainBuf = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: ivBytes },
+            cryptoKey,
+            ctBytes
+          );
+          const rawJson = await gunzip(new Uint8Array(plainBuf));
+          renderPlaylist(JSON.parse(rawJson));
+        } catch (err) {
+          metaEl.textContent = (err && err.message) ? err.message : "Could not decrypt playlist preview.";
+          titleEl.textContent = "JellyBeat Playlist";
+        }
+      }
+
       async function init() {
+        const params = new URLSearchParams(location.search);
+        const shortId = (params.get("id") || "").trim();
         const frag = (location.hash || "").replace(/^#/, "").trim();
+
+        // New fixed-size encrypted short link: /p?id=<shortId>#k=<key>
+        if (shortId) {
+          const km = /^k=([A-Za-z0-9\-_]+)$/.exec(frag);
+          if (!km) {
+            showError("This link is missing its decryption key (#k=...).");
+            return;
+          }
+          await initShortLink(shortId, km[1]);
+          return;
+        }
+
+        // Legacy offline inline link: /p#<crc8>:<base64url>
         if (!frag) {
           showError("This link is missing its playlist data.");
           return;
@@ -235,40 +342,7 @@
 
         try {
           const rawJson = await gunzip(b64UrlToBytes(b64));
-          const obj = JSON.parse(rawJson);
-          if (obj.f !== "jellybeat-playlist") {
-            showError("Unsupported playlist format.");
-            return;
-          }
-          if (typeof obj.v === "number" && obj.v > 1) {
-            showError("Please update JellyBeat to open this playlist.");
-            return;
-          }
-          const name = String(obj.n || "Shared Playlist");
-          const tracks = Array.isArray(obj.tr) ? obj.tr : [];
-          titleEl.textContent = name;
-          metaEl.textContent = tracks.length + " song" + (tracks.length === 1 ? "" : "s") + " · Tap Open in JellyBeat to preview & import";
-
-          const slice = tracks.slice(0, MAX_PREVIEW_TRACKS);
-          for (const tr of slice) {
-            const li = document.createElement("li");
-            li.className = "track";
-            const t = document.createElement("div");
-            t.className = "track-title";
-            t.textContent = String(tr.t || "Untitled");
-            const a = document.createElement("div");
-            a.className = "track-artist";
-            a.textContent = String(tr.a || "Unknown artist");
-            li.appendChild(t);
-            li.appendChild(a);
-            listEl.appendChild(li);
-          }
-          if (tracks.length > MAX_PREVIEW_TRACKS) {
-            const more = document.createElement("li");
-            more.className = "track";
-            more.textContent = "+ " + (tracks.length - MAX_PREVIEW_TRACKS) + " more song(s)";
-            listEl.appendChild(more);
-          }
+          renderPlaylist(JSON.parse(rawJson));
         } catch (err) {
           metaEl.textContent = (err && err.message) ? err.message : "Could not decode playlist preview.";
           titleEl.textContent = "JellyBeat Playlist";

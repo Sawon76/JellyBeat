@@ -113,7 +113,7 @@ fun CloudAccountSection(
         shape = SquircleShape(24.dp),
         color = outerFill,
         border = BorderStroke(1.dp, outerBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("settings_cloud_account_card")

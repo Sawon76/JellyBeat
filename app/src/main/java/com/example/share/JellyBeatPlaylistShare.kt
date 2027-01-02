@@ -343,11 +343,25 @@ object JellyBeatPlaylistShare {
         return encodeToShareCode(payload).length <= MAX_QR_CHARS
     }
 
+    fun encodeToCompactGzipBytes(payload: SharedPlaylistPayload): ByteArray {
+        val json = toJsonObject(payload, compact = true).toString()
+        return gzipCompress(json.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    fun decodeCompactGzipBytes(compressed: ByteArray): DecodeResult {
+        val raw = gunzipLimited(compressed, MAX_DECOMPRESSED_BYTES)
+            ?: return DecodeResult.Error("Could not decompress playlist payload (corrupted or too large).")
+        val jsonStr = runCatching { String(raw, StandardCharsets.UTF_8) }.getOrNull()
+            ?: return DecodeResult.Error("Could not read playlist text.")
+        return parseJsonPayload(jsonStr, compact = true)
+    }
+
     fun generateQrBitmap(content: String, sizePx: Int = 720): Bitmap? {
         if (content.isBlank() || content.length > MAX_QR_CHARS + 64) return null
         return runCatching {
+            val ecc = if (content.length <= 160) ErrorCorrectionLevel.M else ErrorCorrectionLevel.L
             val hints = mapOf(
-                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
+                EncodeHintType.ERROR_CORRECTION to ecc,
                 EncodeHintType.MARGIN to 2,
                 EncodeHintType.CHARACTER_SET to "UTF-8"
             )

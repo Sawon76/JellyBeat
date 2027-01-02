@@ -1559,7 +1559,7 @@ private fun LibraryShortcutPill(
         shape = CircleShape,
         color = if (isSelected) selectedBg else glassFill,
         border = if (isSelected) selectedBorder else BorderStroke(1.dp, glassBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 1.dp
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1645,7 +1645,7 @@ private fun LibraryPlaylistCard(
             else if (tokens.isDark) Color.White.copy(alpha = 0.13f)
             else tokens.hairlineDefault
         ),
-        shadowElevation = if (tokens.isDark) 0.dp else 2.dp
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Box(modifier = Modifier.fillMaxWidth()) {

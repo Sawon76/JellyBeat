@@ -4,14 +4,18 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -87,6 +91,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -189,6 +194,26 @@ fun ScallopedCookieShape(
 }
 
 /**
+ * Tactile 0.95x press scale modifier (Apple DESIGN.md micro-interaction for pill CTAs & chips).
+ * Animates scale smoothly on press using a GPU graphicsLayer with zero layout invalidations.
+ */
+fun Modifier.tactilePressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.95f
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
+        label = "tactilePressScale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
  * Expressive scalloped Play/Pause button whose outer cookie shape slowly and smoothly rotates
  * on the GPU while music is playing (pausing cleanly at its current angle with zero snap-back),
  * while the Play/Pause icon inside remains completely stationary.
@@ -208,6 +233,7 @@ fun RotatingScallopedPlayButton(
 ) {
     val cookieShape = remember { ScallopedCookieShape(lobes = 10, depthFraction = 0.11f) }
     val rotation = remember { Animatable(0f) }
+    val interactionSource = remember { MutableInteractionSource() }
 
     LaunchedEffect(isPlaying) {
         if (isPlaying) {
@@ -225,8 +251,13 @@ fun RotatingScallopedPlayButton(
     Box(
         modifier = modifier
             .size(buttonSize)
+            .tactilePressScale(interactionSource)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         // Rotating scalloped outer shape only (GPU graphicsLayer — 0 recompositions)

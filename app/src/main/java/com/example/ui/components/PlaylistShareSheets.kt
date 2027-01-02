@@ -21,6 +21,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,13 +30,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -76,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +97,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.audio.ShortSongFilter
 import com.example.data.local.PlaylistEntity
 import com.example.model.Track
+import com.example.share.EncryptedShortLinkShare
 import com.example.share.JellyBeatPlaylistShare
 import com.example.share.PlaylistShareMatcher
 import com.example.ui.theme.LocalShadeTokens
@@ -121,6 +127,7 @@ fun ShareJellyBeatPlaylistSheet(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalShadeTokens.current
+    val forestPalette = LocalLargeScreenForestPalette.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -137,17 +144,32 @@ fun ShareJellyBeatPlaylistSheet(
         )
     }
     val codeParts = remember(payload) { JellyBeatPlaylistShare.encodeToShareCodeParts(payload) }
-    val shareLink = remember(payload) { JellyBeatPlaylistShare.encodeToShareLink(payload) }
-    val qrEligible = remember(payload) { JellyBeatPlaylistShare.canEncodeAsQr(payload) }
+    val offlineShareLink = remember(payload) { JellyBeatPlaylistShare.encodeToShareLink(payload) }
+    val offlineQrEligible = remember(payload) { JellyBeatPlaylistShare.canEncodeAsQr(payload) }
+
+    var encryptedShortLink by remember(payload) { mutableStateOf<String?>(null) }
+    var isCreatingShortLink by remember(payload) { mutableStateOf(true) }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(showQrCode, payload, shareLink) {
-        if (showQrCode && qrEligible) {
+    LaunchedEffect(payload) {
+        isCreatingShortLink = true
+        encryptedShortLink = EncryptedShortLinkShare.createShortLink(context, payload).getOrNull()
+        isCreatingShortLink = false
+    }
+
+    val effectiveShareLink = encryptedShortLink ?: offlineShareLink
+    val qrEligible = encryptedShortLink != null || offlineQrEligible || isCreatingShortLink
+
+    LaunchedEffect(showQrCode, payload, encryptedShortLink, isCreatingShortLink, offlineShareLink) {
+        if (showQrCode && !isCreatingShortLink) {
             qrBitmap = withContext(Dispatchers.Default) {
-                val qrContent = shareLink?.takeIf { it.length <= JellyBeatPlaylistShare.MAX_QR_CHARS }
-                    ?: JellyBeatPlaylistShare.encodeToShareCode(payload)
-                JellyBeatPlaylistShare.generateQrBitmap(qrContent, sizePx = 720)
+                val qrContent = encryptedShortLink
+                    ?: offlineShareLink?.takeIf { it.length <= JellyBeatPlaylistShare.MAX_QR_CHARS }
+                    ?: if (offlineQrEligible) JellyBeatPlaylistShare.encodeToShareCode(payload) else null
+                qrContent?.let { JellyBeatPlaylistShare.generateQrBitmap(it, sizePx = 720) }
             }
+        } else if (showQrCode && isCreatingShortLink) {
+            qrBitmap = null
         }
     }
 
@@ -174,240 +196,390 @@ fun ShareJellyBeatPlaylistSheet(
         }
     }
 
-    val cardFill = if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
-    val cardBorder = if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
+    val cardFill = forestPalette?.glassSurfaceElevated
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.05f) else tokens.bgOverlay
+    val cardBorder = forestPalette?.glassBorder
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
+    val titleColor = forestPalette?.titleText ?: tokens.fgPrimary
+    val secondaryColor = forestPalette?.secondaryText ?: tokens.fgSecondary
+    val tertiaryColor = forestPalette?.tertiaryText ?: tokens.fgTertiary
+    val accentColor = forestPalette?.sageAccent ?: tokens.accent
+    val onAccentColor = forestPalette?.onPlayButton ?: tokens.onAccent
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color.Transparent,
-        dragHandle = null
-    ) {
-        LiquidGlassFrostedSheet(
-            cornerRadius = 28.dp,
-            showDragHandle = true
+    val shareContent: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = if (forestPalette != null) 20.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            if (forestPalette == null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 4.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PlaylistCoverBanner(
+                    tracks = tracks,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .border(1.dp, cardBorder, SquircleShape(14.dp)),
+                    cornerRadius = 14.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Share with JellyBeat friends",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${payload.name} · ${payload.tracks.size} songs · Offline metadata only",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val closeInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .tactilePressScale(closeInteraction)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = closeInteraction,
+                            indication = null,
+                            onClick = onDismiss
+                        ),
+                    shape = CircleShape,
+                    color = cardFill,
+                    border = BorderStroke(1.dp, cardBorder)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = secondaryColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Privacy note: default-OFF toggle for sharer name
+            Surface(
+                shape = SquircleShape(16.dp),
+                color = cardFill,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Share with JellyBeat friends",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.fgPrimary
+                            text = "Include my name",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = titleColor
                         )
                         Text(
-                            text = "${payload.name} · ${payload.tracks.size} songs · Offline metadata only",
+                            text = "Shares titles, artists, albums & durations only.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = tokens.fgSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = tertiaryColor
                         )
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = tokens.fgSecondary)
-                    }
+                    LiquidGlassToggle(
+                        checked = includeMyName,
+                        onCheckedChange = { includeMyName = it },
+                        checkedTrackColor = accentColor
+                    )
                 }
+            }
 
-                // Privacy note: default-OFF toggle for sharer name
+            if (showQrCode && qrEligible) {
                 Surface(
-                    shape = SquircleShape(14.dp),
-                    color = cardFill,
-                    border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = SquircleShape(18.dp),
+                    color = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Include my name",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.fgPrimary
+                        val bmp = qrBitmap
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Playlist QR Code",
+                                modifier = Modifier.size(220.dp)
                             )
                             Text(
-                                text = "Shares titles, artists, albums & durations only.",
+                                text = if (encryptedShortLink != null) {
+                                    "Fixed-size encrypted QR · Key stays in #fragment"
+                                } else {
+                                    "Offline QR code (no internet connection)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = tokens.fgTertiary
+                                color = Color(0xFF4A4A4F)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.size(220.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = accentColor)
+                            }
+                            Text(
+                                text = "Generating fixed-size encrypted QR...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF4A4A4F)
                             )
                         }
-                        LiquidGlassToggle(
-                            checked = includeMyName,
-                            onCheckedChange = { includeMyName = it },
-                            checkedTrackColor = tokens.accent
-                        )
                     }
                 }
-
-                if (showQrCode && qrEligible) {
-                    Surface(
-                        shape = SquircleShape(18.dp),
-                        color = Color.White,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val bmp = qrBitmap
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Playlist QR Code",
-                                    modifier = Modifier.size(220.dp)
-                                )
-                            } else {
-                                CircularProgressIndicator(color = tokens.accent)
+                OutlinedButton(
+                    onClick = { showQrCode = false },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Text("Back to Share Options", color = titleColor)
+                }
+            } else {
+                // D) Tap-to-open Share Link (fixed-size encrypted short link, with offline fallback)
+                if (effectiveShareLink != null || isCreatingShortLink) {
+                    val linkSubtitle = when {
+                        encryptedShortLink != null ->
+                            "Fixed-size encrypted link (key stays in #fragment · 30-day link)"
+                        isCreatingShortLink ->
+                            "Generating fixed-size encrypted link..."
+                        else ->
+                            "Offline https link (payload stays in #fragment, never sent to a server)"
+                    }
+                    ShareMethodButton(
+                        icon = Icons.Rounded.Link,
+                        title = "Share link",
+                        subtitle = linkSubtitle,
+                        onClick = {
+                            val linkToShare = effectiveShareLink
+                            if (linkToShare == null) {
+                                Toast.makeText(context, "Still generating link, please try again.", Toast.LENGTH_SHORT).show()
+                                return@ShareMethodButton
                             }
+                            val msg = JellyBeatPlaylistShare.formatShareLinkMessage(payload, linkToShare)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, payload.name)
+                                putExtra(Intent.EXTRA_TEXT, msg)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Share playlist link"))
                         }
+                    )
+                } else {
+                    Text(
+                        text = "Offline and too large for an inline link — share as a .jellybeat file or code instead.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tertiaryColor
+                    )
+                }
+
+                // A) .jellybeat file
+                ShareMethodButton(
+                    icon = Icons.Rounded.Description,
+                    title = "Share as .jellybeat file",
+                    subtitle = "Best for any playlist size · Works offline via WhatsApp, Telegram, Gmail",
+                    onClick = {
+                        runCatching {
+                            val intent = JellyBeatPlaylistShare.createShareFileIntent(context, payload)
+                            context.startActivity(Intent.createChooser(intent, "Share ${payload.name}"))
+                        }.onFailure {
+                            Toast.makeText(context, "Could not create share file", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+                ShareMethodButton(
+                    icon = Icons.Rounded.SaveAlt,
+                    title = "Save .jellybeat to device",
+                    subtitle = "Save offline copy using the system file picker",
+                    onClick = { saveFileLauncher.launch(safeFileName) }
+                )
+
+                // B) Share code (JB1:...) — pill CTAs matching Playlist Detail sheet
+                val partNote = if (codeParts.size > 1) {
+                    "Splits into ${codeParts.size} parts for chat apps"
+                } else {
+                    "Copy & paste text code (${codeParts.first().length} chars)"
+                }
+                val copyInteraction = remember { MutableInteractionSource() }
+                val shareTextInteraction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val combined = codeParts.joinToString("\n\n")
+                            cm.setPrimaryClip(ClipData.newPlainText("JellyBeat Playlist Code", combined))
+                            Toast.makeText(
+                                context,
+                                if (codeParts.size > 1) "Copied ${codeParts.size}-part share code" else "Share code copied",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        interactionSource = copyInteraction,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = onAccentColor
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .tactilePressScale(copyInteraction)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Code", style = MaterialTheme.typography.labelLarge)
                     }
                     OutlinedButton(
-                        onClick = { showQrCode = false },
-                        shape = SquircleShape(12.dp),
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Back to Share Options", color = tokens.fgPrimary)
-                    }
-                } else {
-                    // D) Tap-to-open Share Link (https://<LINK_DOMAIN>/p#<payload>)
-                    if (shareLink != null) {
-                        ShareMethodButton(
-                            icon = Icons.Rounded.Link,
-                            title = "Share link",
-                            subtitle = "Tap-to-open https link (payload stays in #fragment, never sent to a server)",
-                            onClick = {
-                                val msg = JellyBeatPlaylistShare.formatShareLinkMessage(payload, shareLink)
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, payload.name)
-                                    putExtra(Intent.EXTRA_TEXT, msg)
-                                }
-                                context.startActivity(Intent.createChooser(intent, "Share playlist link"))
-                            }
-                        )
-                    } else {
-                        Text(
-                            text = "Too large for a link — share as a file or code instead.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.fgTertiary
-                        )
-                    }
-
-                    // A) .jellybeat file
-                    ShareMethodButton(
-                        icon = Icons.Rounded.Description,
-                        title = "Share as .jellybeat file",
-                        subtitle = "Best for any playlist size · Works offline via WhatsApp, Telegram, Gmail",
                         onClick = {
-                            runCatching {
-                                val intent = JellyBeatPlaylistShare.createShareFileIntent(context, payload)
-                                context.startActivity(Intent.createChooser(intent, "Share ${payload.name}"))
-                            }.onFailure {
-                                Toast.makeText(context, "Could not create share file", Toast.LENGTH_SHORT).show()
+                            val msg = codeParts.joinToString("\n\n") { part ->
+                                JellyBeatPlaylistShare.formatShareTextMessage(payload, part)
                             }
-                        }
-                    )
-                    ShareMethodButton(
-                        icon = Icons.Rounded.SaveAlt,
-                        title = "Save .jellybeat to device",
-                        subtitle = "Save offline copy using the system file picker",
-                        onClick = { saveFileLauncher.launch(safeFileName) }
-                    )
-
-                    // B) Share code (JB1:...)
-                    val partNote = if (codeParts.size > 1) {
-                        "Splits into ${codeParts.size} parts for chat apps"
-                    } else {
-                        "Copy & paste text code (${codeParts.first().length} chars)"
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, payload.name)
+                                putExtra(Intent.EXTRA_TEXT, msg)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Share playlist code"))
+                        },
+                        interactionSource = shareTextInteraction,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = cardFill,
+                            contentColor = titleColor
+                        ),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .tactilePressScale(shareTextInteraction)
                     ) {
-                        Button(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val combined = codeParts.joinToString("\n\n")
-                                cm.setPrimaryClip(ClipData.newPlainText("JellyBeat Playlist Code", combined))
-                                Toast.makeText(
-                                    context,
-                                    if (codeParts.size > 1) "Copied ${codeParts.size}-part share code" else "Share code copied",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            shape = SquircleShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = tokens.accent,
-                                contentColor = tokens.onAccent
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Copy Code")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val msg = codeParts.joinToString("\n\n") { part ->
-                                    JellyBeatPlaylistShare.formatShareTextMessage(payload, part)
-                                }
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, payload.name)
-                                    putExtra(Intent.EXTRA_TEXT, msg)
-                                }
-                                context.startActivity(Intent.createChooser(intent, "Share playlist code"))
-                            },
-                            shape = SquircleShape(14.dp),
-                            border = BorderStroke(1.dp, cardBorder),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, tint = tokens.fgPrimary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share Text", color = tokens.fgPrimary)
-                        }
-                    }
-                    Text(
-                        text = partNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.fgTertiary
-                    )
-
-                    // C) QR code
-                    if (qrEligible) {
-                        ShareMethodButton(
-                            icon = Icons.Rounded.QrCode2,
-                            title = "Show QR code",
-                            subtitle = "In-person offline sharing (up to ${JellyBeatPlaylistShare.MAX_QR_TRACKS} songs)",
-                            onClick = { showQrCode = true }
-                        )
-                    } else {
-                        Text(
-                            text = "QR code is hidden for playlists over ${JellyBeatPlaylistShare.MAX_QR_TRACKS} songs (too dense to scan reliably). Use .jellybeat file or share code instead.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.fgTertiary
-                        )
+                        Icon(Icons.Rounded.Share, contentDescription = null, tint = titleColor, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share Text", style = MaterialTheme.typography.labelLarge, color = titleColor)
                     }
                 }
+                Text(
+                    text = partNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tertiaryColor
+                )
 
-                Spacer(Modifier.height(10.dp))
+                // C) QR code (fixed-size encrypted QR works for any playlist size!)
+                if (qrEligible) {
+                    val qrSubtitle = when {
+                        encryptedShortLink != null -> "Fixed-size encrypted QR · Scans instantly for any playlist size"
+                        isCreatingShortLink -> "Preparing fixed-size encrypted QR..."
+                        else -> "In-person offline sharing (up to ${JellyBeatPlaylistShare.MAX_QR_TRACKS} songs)"
+                    }
+                    ShareMethodButton(
+                        icon = Icons.Rounded.QrCode2,
+                        title = "Show QR code",
+                        subtitle = qrSubtitle,
+                        onClick = { showQrCode = true }
+                    )
+                } else {
+                    Text(
+                        text = "Offline QR is hidden for playlists over ${JellyBeatPlaylistShare.MAX_QR_TRACKS} songs. Connect to the internet for a fixed-size encrypted QR, or use a .jellybeat file.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tertiaryColor
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+
+    if (forestPalette != null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 500.dp)
+                    .fillMaxWidth(0.90f)
+                    .heightIn(max = 660.dp),
+                shape = SquircleShape(28.dp),
+                color = forestPalette.bgTop,
+                border = BorderStroke(1.dp, forestPalette.glassBorder),
+                shadowElevation = 20.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(forestPalette.bgTop, forestPalette.bgMid, forestPalette.bgBottom)
+                            )
+                        )
+                ) {
+                    shareContent()
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = tokens.accentBackground.bgBottom,
+            contentColor = tokens.fgPrimary,
+            dragHandle = null
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                tokens.accentBackground.bgTop,
+                                tokens.accentBackground.bgMid,
+                                tokens.accentBackground.bgBottom
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+            ) {
+                shareContent()
             }
         }
     }
@@ -423,16 +595,22 @@ private fun ShareMethodButton(
     val tokens = LocalShadeTokens.current
     val forestPalette = LocalLargeScreenForestPalette.current
     val cardFill = forestPalette?.glassSurfaceElevated
-        ?: if (tokens.isDark) Color.White.copy(alpha = 0.055f) else tokens.bgOverlay
+        ?: if (tokens.isDark) Color.White.copy(alpha = 0.05f) else tokens.bgOverlay
     val cardBorder = forestPalette?.glassBorder
         ?: if (tokens.isDark) Color.White.copy(alpha = 0.11f) else tokens.hairlineDefault
     val accentColor = forestPalette?.sageAccent ?: tokens.accent
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(SquircleShape(14.dp))
-            .clickable(onClick = onClick),
-        shape = SquircleShape(14.dp),
+            .tactilePressScale(interactionSource, pressedScale = 0.98f)
+            .clip(SquircleShape(16.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        shape = SquircleShape(16.dp),
         color = cardFill,
         border = BorderStroke(1.dp, cardBorder)
     ) {
@@ -443,12 +621,13 @@ private fun ShareMethodButton(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(SquircleShape(10.dp))
-                    .background(forestPalette?.sageAccentSoft ?: tokens.accent.copy(alpha = 0.14f)),
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(forestPalette?.sageAccentSoft ?: tokens.accent.copy(alpha = 0.14f))
+                    .border(1.dp, accentColor.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(19.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -493,6 +672,7 @@ internal fun ImportJellyBeatPlaylistBody(
     var payload by remember(initialPayload) { mutableStateOf(initialPayload) }
     var errorMsg by remember(initialError) { mutableStateOf(initialError) }
     var isMatching by remember { mutableStateOf(false) }
+    var isFetchingShortLink by remember { mutableStateOf(false) }
     var matchSummary by remember { mutableStateOf<PlaylistShareMatcher.ImportMatchSummary?>(null) }
     var editableName by remember { mutableStateOf(initialPayload?.name.orEmpty()) }
     var mergeIntoExisting by remember { mutableStateOf(false) }
@@ -531,6 +711,20 @@ internal fun ImportJellyBeatPlaylistBody(
             is JellyBeatPlaylistShare.DecodeResult.Error -> {
                 errorMsg = result.message
             }
+        }
+    }
+
+    fun decodeInputText(raw: String) {
+        if (EncryptedShortLinkShare.isShortLink(raw)) {
+            isFetchingShortLink = true
+            errorMsg = null
+            scope.launch {
+                val res = EncryptedShortLinkShare.fetchAndDecodeShortLink(raw)
+                isFetchingShortLink = false
+                handleDecodeResult(res)
+            }
+        } else {
+            handleDecodeResult(JellyBeatPlaylistShare.decodeShareCode(raw))
         }
     }
 
@@ -632,11 +826,32 @@ internal fun ImportJellyBeatPlaylistBody(
 
                 val currentPayload = payload
                 when {
+                    isFetchingShortLink -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                color = forestPalette?.sageAccent ?: tokens.accent,
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "Decrypting shared playlist...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = forestPalette?.secondaryText ?: tokens.fgSecondary
+                            )
+                        }
+                    }
                     showQrScanner -> {
                         OnDeviceQrScannerBox(
                             onCodeDetected = { raw ->
                                 showQrScanner = false
-                                handleDecodeResult(JellyBeatPlaylistShare.decodeShareCode(raw))
+                                decodeInputText(raw)
                             },
                             onCancel = { showQrScanner = false }
                         )
@@ -651,15 +866,15 @@ internal fun ImportJellyBeatPlaylistBody(
                         )
                         ShareMethodButton(
                             icon = Icons.Rounded.ContentPaste,
-                            title = "Paste share code",
-                            subtitle = "Reads clipboard only when you tap here (JB1:...)",
+                            title = "Paste share code or link",
+                            subtitle = "Reads clipboard only when you tap here (JB1: or JellyBeat link)",
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 val text = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                                 if (text.isBlank()) {
-                                    errorMsg = "Clipboard is empty. Copy a JB1: share code first."
+                                    errorMsg = "Clipboard is empty. Copy a JB1: share code or JellyBeat link first."
                                 } else {
-                                    handleDecodeResult(JellyBeatPlaylistShare.decodeShareCode(text))
+                                    decodeInputText(text)
                                 }
                             }
                         )
@@ -927,13 +1142,34 @@ fun ImportJellyBeatPlaylistSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            containerColor = Color.Transparent,
+            shape = SquircleShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = tokens.accentBackground.bgBottom,
+            contentColor = tokens.fgPrimary,
             dragHandle = null
         ) {
-            LiquidGlassFrostedSheet(
-                cornerRadius = 28.dp,
-                showDragHandle = true
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                tokens.accentBackground.bgTop,
+                                tokens.accentBackground.bgMid,
+                                tokens.accentBackground.bgBottom
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
             ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 12.dp, bottom = 2.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.fgTertiary.copy(alpha = 0.36f))
+                )
                 importBody()
             }
         }
@@ -998,7 +1234,9 @@ private fun OnDeviceQrScannerBox(
                                             val decoded = runCatching { reader.decodeWithState(bitmap)?.text }.getOrNull()
                                             reader.reset()
                                             if (!decoded.isNullOrBlank() &&
-                                                (decoded.contains(JellyBeatPlaylistShare.CODE_PREFIX) || decoded.contains("/p#"))
+                                                (decoded.contains(JellyBeatPlaylistShare.CODE_PREFIX) ||
+                                                    decoded.contains("/p#") ||
+                                                    EncryptedShortLinkShare.isShortLink(decoded))
                                             ) {
                                                 handled = true
                                                 previewView.post { onCodeDetected(decoded) }

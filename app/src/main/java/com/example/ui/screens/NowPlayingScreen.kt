@@ -24,6 +24,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -99,6 +100,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -153,6 +155,7 @@ import com.example.ui.components.StepSyncPermissionRationaleDialog
 import com.example.ui.components.StepSyncStatusPill
 import com.example.ui.components.formatTimeMs
 import com.example.ui.components.saveLivingCoverFrameToGallery
+import com.example.ui.components.tactilePressScale
 import com.example.ui.theme.AccentGradientBackdrop
 import com.example.ui.theme.LocalShadeTokens
 import kotlinx.coroutines.flow.StateFlow
@@ -1406,11 +1409,17 @@ private fun ExpressiveWhiteActionPill(
         tokens.isDark -> Color.White.copy(alpha = 0.14f)
         else -> tokens.hairlineDefault
     }
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         modifier = modifier
             .size(width = 42.dp, height = 40.dp)
+            .tactilePressScale(interactionSource)
             .clip(shape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         shape = shape,
         color = fill,
         border = BorderStroke(1.dp, borderColor)
@@ -1721,11 +1730,17 @@ private fun UtilityGlassPill(
         tokens.isDark -> Color.White.copy(alpha = 0.13f)
         else -> tokens.hairlineDefault
     }
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         modifier = Modifier
             .height(34.dp)
+            .tactilePressScale(interactionSource)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         shape = CircleShape,
         color = fill,
         border = BorderStroke(1.dp, border)
@@ -2227,10 +2242,17 @@ private fun LivingCoverArtworkFrame(
         }
     }
 
+    val artShape = SquircleShape(cornerRadius)
     Surface(
         modifier = Modifier
             .size(artSize)
-            .clip(SquircleShape(cornerRadius))
+            .shadow(
+                elevation = 24.dp,
+                shape = artShape,
+                ambientColor = Color.Black.copy(alpha = 0.22f),
+                spotColor = Color.Black.copy(alpha = 0.22f)
+            )
+            .clip(artShape)
             .combinedClickable(
                 onClick = { onToggleLivingCover(!showLivingCover) },
                 onLongClick = {
@@ -2253,10 +2275,10 @@ private fun LivingCoverArtworkFrame(
                     }
                 }
             ),
-        shape = SquircleShape(cornerRadius),
+        shape = artShape,
         color = cardFill,
         border = BorderStroke(1.dp, cardBorder),
-        shadowElevation = 18.dp
+        shadowElevation = 0.dp
     ) {
         Crossfade(
             targetState = showLivingCover,

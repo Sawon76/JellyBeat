@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -74,7 +77,9 @@ fun MascotSplashAndOnboardingScreen(
     iconPreset: AppIconPreset,
     showNameInput: Boolean,
     onSubmitName: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    useExternalAvatar: Boolean = false,
+    onMascotSlotCenterChanged: (Offset) -> Unit = {}
 ) {
     val tokens = LocalShadeTokens.current
     val density = LocalDensity.current
@@ -83,11 +88,12 @@ fun MascotSplashAndOnboardingScreen(
     val isValid = PreferencesRepository.isValidUserName(trimmed)
 
     // 0f = Splash (mascot large & centered), 1f = Name Onboarding (mascot smaller & moved up)
-    // Kept as State<Float> and read strictly inside graphicsLayer {} so the entire 620ms
-    // transition runs in the GPU draw phase with ZERO recompositions and ZERO re-layouts.
+    // Kept as State<Float> and read strictly inside graphicsLayer {} so the entire 720ms
+    // glide runs in the GPU draw phase with ZERO recompositions and ZERO re-layouts.
+    val smoothJellyEasing = remember { CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f) }
     val transitionProgressState = animateFloatAsState(
         targetValue = if (showNameInput) 1f else 0f,
-        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 720, easing = smoothJellyEasing),
         label = "splash_to_name_progress"
     )
 
@@ -132,31 +138,38 @@ fun MascotSplashAndOnboardingScreen(
                     .size(compactSizeDp)
                     .zIndex(2f)
                     .onGloballyPositioned { coords ->
-                        mascotSlotCenterY.floatValue = coords.positionInRoot().y + coords.size.height / 2f
+                        val cx = coords.positionInRoot().x + coords.size.width / 2f
+                        val cy = coords.positionInRoot().y + coords.size.height / 2f
+                        mascotSlotCenterY.floatValue = cy
                         if (rootCenterY.floatValue > 0f) hasMeasuredPositions.value = true
+                        if (cy > 0f) onMascotSlotCenterChanged(Offset(cx, cy))
                     },
                 contentAlignment = Alignment.Center
             ) {
-                AnimatedMascotIcon(
-                    preset = iconPreset,
-                    cornerRadius = 44.dp,
-                    shadowElevation = 20.dp,
-                    modifier = Modifier
-                        .requiredSize(largeSizeDp)
-                        .graphicsLayer {
-                            val p = transitionProgressState.value
-                            val deltaY = if (hasMeasuredPositions.value) {
-                                rootCenterY.floatValue - mascotSlotCenterY.floatValue
-                            } else {
-                                fallbackDeltaPx
+                if (!useExternalAvatar) {
+                    AnimatedMascotIcon(
+                        preset = iconPreset,
+                        cornerRadius = 44.dp,
+                        shadowElevation = 20.dp,
+                        modifier = Modifier
+                            .requiredSize(largeSizeDp)
+                            .graphicsLayer {
+                                val p = transitionProgressState.value
+                                val deltaY = if (hasMeasuredPositions.value) {
+                                    rootCenterY.floatValue - mascotSlotCenterY.floatValue
+                                } else {
+                                    fallbackDeltaPx
+                                }
+                                val s = 1f - (1f - compactScale) * p
+                                // Subtle jelly-like upward glide stretch mid-flight that settles to 1.0 cleanly
+                                val glideStretch = sin(p * PI).toFloat() * 0.055f
+                                scaleX = s * (1f - glideStretch * 0.6f)
+                                scaleY = s * (1f + glideStretch)
+                                translationY = deltaY * (1f - p)
                             }
-                            val s = 1f - (1f - compactScale) * p
-                            scaleX = s
-                            scaleY = s
-                            translationY = deltaY * (1f - p)
-                        }
-                        .testTag("startup_mascot_animation")
-                )
+                            .testTag("startup_mascot_animation")
+                    )
+                }
             }
 
             Spacer(Modifier.height(22.dp))

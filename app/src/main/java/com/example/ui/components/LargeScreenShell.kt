@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -77,6 +78,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -280,6 +282,8 @@ fun LargeScreenShell(
     onSetVolume: (Float) -> Unit,
     onNudgeLyricsOffset: (Int) -> Unit,
     onResetLyricsOffset: () -> Unit,
+    onAddToPlaylist: (Track) -> Unit = {},
+    onDislikeTrack: (Track) -> Unit = {},
     onTrackMore: (Track) -> Unit,
     centerContent: @Composable () -> Unit
 ) {
@@ -473,7 +477,9 @@ fun LargeScreenShell(
                                 onSetVolume = onSetVolume,
                                 onNudgeLyricsOffset = onNudgeLyricsOffset,
                                 onResetLyricsOffset = onResetLyricsOffset,
-                                onOpenEqualizer = onOpenEqualizer,
+                                onAddToPlaylist = { heroTrack?.let(onAddToPlaylist) },
+                                onDislikeTrack = { heroTrack?.let(onDislikeTrack) },
+                                onTrackMore = { heroTrack?.let(onTrackMore) },
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -1305,7 +1311,9 @@ private fun CenterHeroPlayerStage(
     onSetVolume: (Float) -> Unit,
     onNudgeLyricsOffset: (Int) -> Unit,
     onResetLyricsOffset: () -> Unit,
-    onOpenEqualizer: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onDislikeTrack: () -> Unit,
+    onTrackMore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val positionMs by positionFlow.collectAsState()
@@ -1823,15 +1831,29 @@ private fun CenterHeroPlayerStage(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(if (showLyrics) palette.sageAccentSoft else Color.Transparent)
                             .spatialFocusRing(CircleShape)
-                            .clickable { showLyrics = !showLyrics },
+                            .clickable(onClick = onAddToPlaylist),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = if (showLyrics) "Hide lyrics" else "Show lyrics",
-                            tint = if (showLyrics) palette.sageAccent else palette.secondaryText,
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            contentDescription = "Add to playlist",
+                            tint = palette.secondaryText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .spatialFocusRing(CircleShape)
+                            .clickable(onClick = onDislikeTrack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ThumbDownOffAlt,
+                            contentDescription = "Dislike song",
+                            tint = palette.secondaryText,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1840,14 +1862,14 @@ private fun CenterHeroPlayerStage(
                             .size(32.dp)
                             .clip(CircleShape)
                             .spatialFocusRing(CircleShape)
-                            .clickable(onClick = onOpenEqualizer),
+                            .clickable(onClick = onTrackMore),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Equalizer",
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "More options",
                             tint = palette.secondaryText,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }

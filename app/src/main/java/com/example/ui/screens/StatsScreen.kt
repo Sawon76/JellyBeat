@@ -204,7 +204,7 @@ fun StatsScreen(
                         shape = SquircleShape(16.dp),
                         color = innerFill,
                         border = BorderStroke(1.dp, cardBorder),
-                        shadowElevation = if (tokens.isDark) 0.dp else 1.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(

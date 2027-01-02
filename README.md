@@ -7,9 +7,9 @@
 **A fast, privacy-first YouTube Music & local audio player for Android.**  
 Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, and a tactile frosted glass interface.
 
-[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v8.0.1%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Download APK](https://img.shields.io/badge/⬇%20Download%20APK-v8.1.0%20Latest%20Release-38D46A?style=for-the-badge&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 
-[![Version](https://img.shields.io/badge/Version-8.0.1-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Version-8.1.0-38D46A?style=flat-square&labelColor=13261E)](https://github.com/Sawon76/JellyBeat/releases/latest)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-38D46A?style=flat-square&logo=android&logoColor=38D46A&labelColor=13261E)](#-requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-38D46A?style=flat-square&logo=kotlin&logoColor=38D46A&labelColor=13261E)](#-under-the-hood)
 [![Media3](https://img.shields.io/badge/Audio-Media3%20ExoPlayer-38D46A?style=flat-square&labelColor=13261E)](#-music-and-playback)
@@ -35,7 +35,15 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 ## ✨ Features
 
-*Everything included up to **v8.0.1** (latest update: **Auto-Advance & End-of-Track Playback Reliability Fix**):*
+*Everything included up to **v8.1.0** (latest update: **Encrypted Short Links, Floating 3D Avatar & UI Polish**):*
+
+### 🚀 Highlights in v8.1.0
+- **Encrypted Fixed-Size Short Links & Instant QR:** Share any playlist size via a compact AES-GCM encrypted link and crisp Version 4 QR code with automatic offline fallback
+- **Interactive 3D Floating Jellyfish Avatar:** Added a persistent animated mascot companion with mood reactions, gaze tracking, and seasonal festive accessories
+- **Unified Playlist Sharing Sheet:** Redesigned Share and Import playlist sheets to match the accent-synced forest-green Playlist Detail UI
+- **Single-Shadow Album Art & Tactile Pills:** Flattened content cards to crisp 1dp hairlines, reserved a soft ambient shadow for hero album art, and added `0.95x` tactile press feedback on pills
+- **Sharper Typography Contrast:** Upgraded small titles and labels to SemiBold (600) for cleaner visual hierarchy
+- **Redesigned Responsive Web Portal:** Updated `jellybeat-38cf5.web.app` with Calm Forest Liquid Glass styling, browser AES-GCM playlist preview, and the interactive 3D avatar
 
 ### 🚀 Highlights in v8.0.1
 - **Auto-Advance Reliability Fix:** Fixed an issue where playback could stay stuck at the end of a song instead of automatically advancing to the next queued track
@@ -155,7 +163,7 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 
 No building required — ready-to-install APKs are published directly in [**GitHub Releases**](https://github.com/Sawon76/JellyBeat/releases/latest):
 
-1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository to download the latest **`JellyBeat v_8.0.1.apk`**.
+1. Go to the [**Releases**](https://github.com/Sawon76/JellyBeat/releases/latest) section of this repository to download the latest **`JellyBeat v_8.1.0.apk`**.
 2. Open the downloaded `.apk` on your Android device and tap **Install** *(allow "Install unknown apps" if prompted by Android)*.
 3. Once installed, JellyBeat also supports **in-app update checks** so staying on the latest release is effortless.
 
@@ -170,5 +178,5 @@ No building required — ready-to-install APKs are published directly in [**GitH
 ---
 
 <div align="center">
-  <sub>Made with ❤️ for music lovers · <b>JellyBeat v8.0.1</b></sub>
+  <sub>Made with ❤️ for music lovers · <b>JellyBeat v8.1.0</b></sub>
 </div>

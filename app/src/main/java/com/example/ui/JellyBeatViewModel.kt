@@ -75,6 +75,7 @@ import com.example.data.repository.SmartArtistOption
 import com.example.data.repository.SmartPlaylistEngine
 import com.example.data.repository.SmartPlaylistPreview
 import com.example.data.repository.SmartPlaylistPreviewTrack
+import com.example.data.repository.FestiveCalendarEngine
 import com.example.data.repository.SuggestedPlaylist
 import com.example.data.repository.TasteRecommendationEngine
 import com.example.data.repository.TrackLanguageClassifier
@@ -125,7 +126,9 @@ import java.util.concurrent.ConcurrentHashMap
 data class HomeShelf(
     val title: String,
     val subtitle: String,
-    val tracks: List<Track>
+    val tracks: List<Track>,
+    val badgeText: String? = null,
+    val isFestive: Boolean = false
 )
 
 @Immutable
@@ -648,17 +651,22 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                 info.firstInstallTime to info.lastUpdateTime
             }.getOrDefault(0L to 0L)
 
-            val shouldShow = TasteRecommendationEngine.shouldShowArtistOnboarding(
-                onboardingCompleted = initialSettings.artistOnboardingCompleted,
-                hasSavedPrefs = hasSavedPrefs,
-                hasExistingUserData = hasExistingData,
-                firstInstallTimeMs = firstInstallTime,
-                lastUpdateTimeMs = lastUpdateTime
-            )
+            val needsNameOnboarding = !PreferencesRepository.isValidUserName(initialSettings.userName)
+            val shouldShow = if (needsNameOnboarding && !initialSettings.artistOnboardingCompleted) {
+                true
+            } else {
+                TasteRecommendationEngine.shouldShowArtistOnboarding(
+                    onboardingCompleted = initialSettings.artistOnboardingCompleted,
+                    hasSavedPrefs = hasSavedPrefs,
+                    hasExistingUserData = hasExistingData,
+                    firstInstallTimeMs = firstInstallTime,
+                    lastUpdateTimeMs = lastUpdateTime
+                )
+            }
             if (!shouldShow && !initialSettings.artistOnboardingCompleted) {
                 prefs.setArtistOnboardingCompleted(true)
             }
-            _showNameOnboarding.value = !PreferencesRepository.isValidUserName(initialSettings.userName)
+            _showNameOnboarding.value = needsNameOnboarding
             _showArtistOnboarding.value = shouldShow
             _onboardingResolved.value = true
         }
@@ -1085,6 +1093,24 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
     ): List<HomeShelf> = coroutineScope {
         val regionalSpecs = TasteRecommendationEngine.regionalFirstTimeShelfSpecs(seed)
         val trendingSpec = TasteRecommendationEngine.trendingPopularShelfSpec(seed)
+        val activeFestival = FestiveCalendarEngine.getActiveFestival(daySeed = seed)
+
+        val festiveDeferred = activeFestival?.let { festival ->
+            async {
+                val tracks = filterAllowed(
+                    repository.fetchInterleavedTracks(festival.queries, perQueryLimit = 8, totalLimit = 14)
+                )
+                if (tracks.isNotEmpty()) {
+                    HomeShelf(
+                        title = festival.title,
+                        subtitle = festival.subtitle,
+                        tracks = tracks,
+                        badgeText = festival.badgeText,
+                        isFestive = true
+                    )
+                } else null
+            }
+        }
 
         val trendingDeferred = async {
             val tracks = filterAllowed(
@@ -1093,7 +1119,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
             if (tracks.isNotEmpty()) HomeShelf(trendingSpec.title, trendingSpec.subtitle, tracks) else null
         }
 
-        // First-time experience: trending + regional Bangladesh & India songs
+        // First-time experience: festive (when active) + trending + regional Bangladesh & India songs
         if (!taste.hasTasteData) {
             val regionalShelves = regionalSpecs.map { spec ->
                 async {
@@ -1104,6 +1130,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.awaitAll().filterNotNull()
             return@coroutineScope buildList {
+                festiveDeferred?.await()?.let(::add)
                 trendingDeferred.await()?.let(::add)
                 addAll(regionalShelves)
             }
@@ -1226,6 +1253,7 @@ class ShadeViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         buildList {
+            festiveDeferred?.await()?.let(::add)
             madeForYouDeferred.await()?.let(::add)
             trendingDeferred.await()?.let(::add)
             artistSpotlightDeferred?.await()?.let(::add)

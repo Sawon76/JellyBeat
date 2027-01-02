@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -105,7 +106,12 @@ import com.example.ui.components.SkipMemoryLearnedSheet
 import com.example.ui.components.WhyThisSongSheet
 import com.example.ui.components.AppWindowClass
 import com.example.ui.components.ArtistDetailSheet
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.ui.components.AvatarScrollGazeState
 import com.example.ui.components.DockDestination
+import com.example.ui.components.FloatingJellyAvatar
+import com.example.ui.components.JellyAvatarStage
 import com.example.ui.components.ImportJellyBeatPlaylistSheet
 import com.example.ui.components.ImportPlaylistSheet
 import com.example.ui.components.ShareJellyBeatPlaylistSheet
@@ -172,12 +178,20 @@ class MainActivity : ComponentActivity() {
         val dataUri = intent.data
             ?: @Suppress("DEPRECATION") intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
 
-        // Incoming Android App Link: https://<LINK_DOMAIN>/p#<payload>
+        // Incoming Android App Link: https://<LINK_DOMAIN>/p?id=<id>#k=<key> OR /p#<payload>
         if (act == Intent.ACTION_VIEW && dataUri != null &&
             dataUri.scheme.equals("https", ignoreCase = true) &&
             dataUri.path == JellyBeatPlaylistShare.LINK_PATH
         ) {
-            sharedOfflineResultState.value = JellyBeatPlaylistShare.decodeShareLink(dataUri.toString())
+            val urlStr = dataUri.toString()
+            if (com.example.share.EncryptedShortLinkShare.isShortLink(urlStr)) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val res = com.example.share.EncryptedShortLinkShare.fetchAndDecodeShortLink(urlStr)
+                    sharedOfflineResultState.value = res
+                }
+            } else {
+                sharedOfflineResultState.value = JellyBeatPlaylistShare.decodeShareLink(urlStr)
+            }
             return
         }
 
@@ -202,7 +216,12 @@ class MainActivity : ComponentActivity() {
         if (act == Intent.ACTION_SEND && mime == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!sharedText.isNullOrBlank()) {
-                if (sharedText.contains(JellyBeatPlaylistShare.CODE_PREFIX) || sharedText.contains("/p#")) {
+                if (com.example.share.EncryptedShortLinkShare.isShortLink(sharedText)) {
+                    lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val res = com.example.share.EncryptedShortLinkShare.fetchAndDecodeShortLink(sharedText)
+                        sharedOfflineResultState.value = res
+                    }
+                } else if (sharedText.contains(JellyBeatPlaylistShare.CODE_PREFIX) || sharedText.contains("/p#")) {
                     sharedOfflineResultState.value = JellyBeatPlaylistShare.decodeShareCode(sharedText)
                 } else {
                     sharedImportUrlState.value = sharedText
@@ -299,41 +318,91 @@ fun ShadeTubeApp(
         val initialIconPreset = remember(rootContext) { AppIconManager.getActiveIcon(rootContext) }
         val splashIconPreset = if (onboardingResolved) settings.appIconPreset else initialIconPreset
 
+        var mainShellWarmReady by rememberSaveable { mutableStateOf(false) }
         var splashMinTimeElapsed by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(Unit) {
+            if (!mainShellWarmReady) {
+                // Let the first splash frame render immediately, then warm Home underneath
+                delay(220L)
+                mainShellWarmReady = true
+            }
             if (!splashMinTimeElapsed) {
-                delay(1500L)
+                delay(530L)
                 splashMinTimeElapsed = true
             }
         }
 
         val isSplashPhase = !onboardingResolved || !splashMinTimeElapsed
+        var onboardingSlotCenter by remember { mutableStateOf<Offset?>(null) }
+        var artistSlotCenter by remember { mutableStateOf<Offset?>(null) }
+        var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+        val avatarScrollGazeState = remember { AvatarScrollGazeState() }
 
-        // First-launch path & initial splash: keep one shared MascotSplashAndOnboardingScreen
-        // mounted so the mascot smoothly shrinks and glides upward into the name input screen.
-        if (isSplashPhase || showNameOnboarding) {
-            MascotSplashAndOnboardingScreen(
-                iconPreset = splashIconPreset,
-                showNameInput = !isSplashPhase && showNameOnboarding,
-                onSubmitName = viewModel::completeNameOnboarding
-            )
-            return@ShadeTubeTheme
-        }
-        if (showArtistOnboarding) {
-            val artistSearchResults by viewModel.artistSearchResults.collectAsStateWithLifecycle()
-            val isSearchingArtists by viewModel.isSearchingArtists.collectAsStateWithLifecycle()
-            val artistAvatars by viewModel.artistAvatars.collectAsStateWithLifecycle()
-            ArtistOnboardingScreen(
-                searchResults = artistSearchResults,
-                isSearching = isSearchingArtists,
-                artistAvatars = artistAvatars,
-                onSearchQueryChange = viewModel::searchArtistsForPicker,
-                onComplete = viewModel::completeArtistOnboarding,
-                onSkip = viewModel::skipArtistOnboarding
-            )
-            return@ShadeTubeTheme
+        val showMainShell = onboardingResolved && !showNameOnboarding && !showArtistOnboarding && mainShellWarmReady
+        val avatarStage = when {
+            isSplashPhase -> JellyAvatarStage.SPLASH
+            showNameOnboarding -> JellyAvatarStage.NAME_ONBOARDING
+            showArtistOnboarding -> JellyAvatarStage.ARTIST_ONBOARDING
+            showNowPlaying && playback.currentTrack != null -> JellyAvatarStage.HIDDEN
+            else -> JellyAvatarStage.COMPANION
         }
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(avatarScrollGazeState) {
+                    val slop = viewConfiguration.touchSlop * 0.55f
+                    awaitPointerEventScope {
+                        var downPos: Offset? = null
+                        var trackingScroll = false
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val active = event.changes.firstOrNull { it.pressed }
+                            if (active == null) {
+                                downPos = null
+                                trackingScroll = false
+                                avatarScrollGazeState.isScrolling = false
+                            } else {
+                                val pos = active.position
+                                if (downPos == null) {
+                                    downPos = pos
+                                    trackingScroll = false
+                                } else {
+                                    if (!trackingScroll) {
+                                        val dx = pos.x - downPos.x
+                                        val dy = pos.y - downPos.y
+                                        if (dx * dx + dy * dy > slop * slop) {
+                                            trackingScroll = true
+                                        }
+                                    }
+                                    if (trackingScroll) {
+                                        avatarScrollGazeState.fingerX = pos.x
+                                        avatarScrollGazeState.fingerY = pos.y
+                                        avatarScrollGazeState.isScrolling = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
+            if (!isSplashPhase && !showNameOnboarding && showArtistOnboarding) {
+                val artistSearchResults by viewModel.artistSearchResults.collectAsStateWithLifecycle()
+                val isSearchingArtists by viewModel.isSearchingArtists.collectAsStateWithLifecycle()
+                val artistAvatars by viewModel.artistAvatars.collectAsStateWithLifecycle()
+                ArtistOnboardingScreen(
+                    searchResults = artistSearchResults,
+                    isSearching = isSearchingArtists,
+                    artistAvatars = artistAvatars,
+                    onSearchQueryChange = viewModel::searchArtistsForPicker,
+                    onComplete = viewModel::completeArtistOnboarding,
+                    onSkip = viewModel::skipArtistOnboarding,
+                    useExternalAvatar = true,
+                    onAvatarSlotCenterChanged = { artistSlotCenter = it }
+                )
+            }
+
+            if (showMainShell) {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val navRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
@@ -364,7 +433,6 @@ fun ShadeTubeApp(
             }
         }
 
-        var showNowPlaying by rememberSaveable { mutableStateOf(false) }
         var showMiniQueueSheet by rememberSaveable { mutableStateOf(false) }
         var showListenIdentifySheet by remember { mutableStateOf(false) }
         var showListenTogetherSheet by remember { mutableStateOf(false) }
@@ -972,6 +1040,8 @@ fun ShadeTubeApp(
                         onSetVolume = viewModel::setVolume,
                         onNudgeLyricsOffset = viewModel::nudgeLyricsOffset,
                         onResetLyricsOffset = viewModel::resetLyricsOffset,
+                        onAddToPlaylist = { playlistPickerTrack = it },
+                        onDislikeTrack = { viewModel.dislikeTrack(it) },
                         onTrackMore = { optionsTrack = it },
                         centerContent = mainNavHost
                     )
@@ -1471,6 +1541,41 @@ fun ShadeTubeApp(
                     onDismiss = { showSkipMemoryLearnedSheet = false }
                 )
             }
+        }
+            } // end if (showMainShell)
+
+            // Splash + First-launch Name Onboarding overlay: fades out smoothly to reveal the
+            // already-mounted Home screen while the shared 3D avatar shrinks into the corner.
+            AnimatedVisibility(
+                visible = isSplashPhase || showNameOnboarding,
+                exit = fadeOut(animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                MascotSplashAndOnboardingScreen(
+                    iconPreset = splashIconPreset,
+                    showNameInput = !isSplashPhase && showNameOnboarding,
+                    onSubmitName = viewModel::completeNameOnboarding,
+                    useExternalAvatar = true,
+                    onMascotSlotCenterChanged = { onboardingSlotCenter = it }
+                )
+            }
+
+            // Single persistent 3D jellyfish avatar spanning Splash -> Name -> Artist -> In-App Companion
+            FloatingJellyAvatar(
+                isPlaying = playback.isPlaying,
+                accentColor = tokens.accent,
+                currentTrack = playback.currentTrack,
+                isBuffering = playback.isBuffering || playback.isResolving,
+                isDownloading = activeDownloads.isNotEmpty(),
+                sleepTimerRemainingSec = playback.sleepTimerRemainingSec,
+                isSmartSleepFinishing = playback.smartSleepFinishingLastSong,
+                scrollGazeState = avatarScrollGazeState,
+                stage = avatarStage,
+                onboardingSlotCenter = onboardingSlotCenter,
+                artistSlotCenter = artistSlotCenter,
+                readAudioBandLevels = viewModel::readAudioBandLevels,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

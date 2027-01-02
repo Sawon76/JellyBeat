@@ -751,7 +751,7 @@ private fun DiscoverStatusCard(
         shape = SquircleShape(22.dp),
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier.padding(22.dp),

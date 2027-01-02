@@ -55,9 +55,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -82,7 +85,9 @@ fun ArtistOnboardingScreen(
     onSearchQueryChange: (String) -> Unit,
     onComplete: (List<String>) -> Unit,
     onSkip: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    useExternalAvatar: Boolean = false,
+    onAvatarSlotCenterChanged: (Offset) -> Unit = {}
 ) {
     val tokens = LocalShadeTokens.current
     val selectedArtists = remember { mutableStateListOf<String>() }
@@ -149,14 +154,27 @@ fun ArtistOnboardingScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_jellybeat_logo),
-                        contentDescription = stringResource(R.string.app_name),
-                        contentScale = ContentScale.Fit,
+                    Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(SquircleShape(10.dp))
-                    )
+                            .size(48.dp)
+                            .onGloballyPositioned { coords ->
+                                val cx = coords.positionInRoot().x + coords.size.width / 2f
+                                val cy = coords.positionInRoot().y + coords.size.height / 2f
+                                if (cy > 0f) onAvatarSlotCenterChanged(Offset(cx, cy))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!useExternalAvatar) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_jellybeat_logo),
+                                contentDescription = stringResource(R.string.app_name),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(SquircleShape(10.dp))
+                            )
+                        }
+                    }
                     Text(
                         text = "WELCOME TO JELLYBEAT",
                         style = MaterialTheme.typography.labelMedium,

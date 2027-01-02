@@ -329,7 +329,7 @@ fun ListenIdentifySheet(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(210.dp)
+                    .height(115.dp)
             )
 
             Column(
@@ -341,7 +341,7 @@ fun ListenIdentifySheet(
                         start = 22.dp,
                         end = 22.dp,
                         top = if (forestPalette != null) 20.dp else 14.dp,
-                        bottom = if (showBottomGlow) 92.dp else 14.dp
+                        bottom = if (showBottomGlow) 56.dp else 14.dp
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -818,7 +818,7 @@ private fun BottomVoiceAuroraGlow(
     // silky-smooth optical glow with zero sharp edges or concentric banding.
     Canvas(
         modifier = modifier.blur(
-            radius = 24.dp,
+            radius = 18.dp,
             edgeTreatment = BlurredEdgeTreatment.Unbounded
         )
     ) {
@@ -826,18 +826,20 @@ private fun BottomVoiceAuroraGlow(
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
 
-        // Dynamic beat-driven vertical surge of the glowing horizon arc
-        val beatLift = (smoothBeat * 0.42f + idleWave * 0.03f).coerceIn(-0.04f, 0.46f)
-        val crestY = h * (0.62f - beatLift * 0.72f)
+        // Dynamic beat-driven vertical surge of the glowing horizon arc (kept compact)
+        val beatLift = (smoothBeat * 0.36f + idleWave * 0.03f).coerceIn(-0.04f, 0.40f)
+        val crestY = h * (0.68f - beatLift * 0.52f)
         val edgeY = h * 1.06f
         val sway = sin(driftPhase.toDouble()).toFloat() * w * 0.045f
         val sway2 = sin((driftPhase * 1.35f + 1.2f).toDouble()).toFloat() * w * 0.055f
         val alphaMul = visibilityAlpha * (0.76f + smoothBeat * 0.24f)
 
         // ---------------------------------------------------------------------
-        // Layer 1: Upper diffused vertical aurora mist rising above the arc
+        // Layer 1: Upper diffused vertical aurora mist rising gently above the arc
         // ---------------------------------------------------------------------
-        val mistCenterY = crestY - h * (0.04f + smoothBeat * 0.14f)
+        val mistCenterY = crestY + h * (0.12f - smoothBeat * 0.08f)
+        val sideMistRadius = minOf(w * 0.34f, h * (1.05f + smoothBeat * 0.22f))
+        val centerMistRadius = minOf(w * 0.34f, h * (1.08f + smoothBeat * 0.28f))
 
         // Left warm amber/gold mist
         drawCircle(
@@ -847,11 +849,11 @@ private fun BottomVoiceAuroraGlow(
                     Color(0xFF9E5A3C).copy(alpha = (0.16f * alphaMul).coerceIn(0f, 0.45f)),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.16f + sway, mistCenterY + h * 0.16f),
-                radius = w * (0.44f + smoothBeat * 0.12f)
+                center = Offset(w * 0.16f + sway, mistCenterY + h * 0.14f),
+                radius = sideMistRadius
             ),
-            radius = w * (0.44f + smoothBeat * 0.12f),
-            center = Offset(w * 0.16f + sway, mistCenterY + h * 0.16f),
+            radius = sideMistRadius,
+            center = Offset(w * 0.16f + sway, mistCenterY + h * 0.14f),
             blendMode = BlendMode.Screen
         )
 
@@ -863,11 +865,11 @@ private fun BottomVoiceAuroraGlow(
                     Color(0xFF8E44AD).copy(alpha = (0.20f * alphaMul).coerceIn(0f, 0.48f)),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.50f + sway2, mistCenterY - h * 0.02f),
-                radius = w * (0.42f + smoothBeat * 0.18f)
+                center = Offset(w * 0.50f + sway2, mistCenterY + h * 0.04f),
+                radius = centerMistRadius
             ),
-            radius = w * (0.42f + smoothBeat * 0.18f),
-            center = Offset(w * 0.50f + sway2, mistCenterY - h * 0.02f),
+            radius = centerMistRadius,
+            center = Offset(w * 0.50f + sway2, mistCenterY + h * 0.04f),
             blendMode = BlendMode.Screen
         )
 
@@ -879,11 +881,11 @@ private fun BottomVoiceAuroraGlow(
                     accent.copy(alpha = (0.16f * alphaMul).coerceIn(0f, 0.42f)),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.84f - sway, mistCenterY + h * 0.14f),
-                radius = w * (0.44f + smoothBeat * 0.12f)
+                center = Offset(w * 0.84f - sway, mistCenterY + h * 0.12f),
+                radius = sideMistRadius
             ),
-            radius = w * (0.44f + smoothBeat * 0.12f),
-            center = Offset(w * 0.84f - sway, mistCenterY + h * 0.14f),
+            radius = sideMistRadius,
+            center = Offset(w * 0.84f - sway, mistCenterY + h * 0.12f),
             blendMode = BlendMode.Screen
         )
 

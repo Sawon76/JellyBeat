@@ -613,7 +613,7 @@ fun MusicCard(
         shape = shape,
         color = if (isDark) Color(0xFF161A18) else Color(0xFFEAEFEA),
         border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (isDark) 8.dp else 4.dp
+        shadowElevation = 0.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 1. Atomic artwork + progressive blur + dominant tint: all appear in the exact same frame
@@ -715,6 +715,7 @@ fun MusicCard(
                         .align(Alignment.TopEnd)
                         .padding(top = 4.dp, end = 4.dp)
                         .size(48.dp)
+                        .tactilePressScale(actionInteraction)
                         .clickable(
                             interactionSource = actionInteraction,
                             indication = null,
@@ -799,6 +800,7 @@ fun MusicCard(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
+                            .tactilePressScale(interactionSource)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null,
@@ -932,7 +934,7 @@ fun ArtistCard(
         shape = CircleShape,
         color = if (isDark) Color(0xFF161C19) else Color(0xFFE7EDE9),
         border = BorderStroke(1.25.dp, rimBrush),
-        shadowElevation = if (isDark) 8.dp else 4.dp
+        shadowElevation = 0.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             val ready = processed

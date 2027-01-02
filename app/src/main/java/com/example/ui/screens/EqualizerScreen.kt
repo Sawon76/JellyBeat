@@ -304,7 +304,7 @@ fun EqualizerScreen(
                         shape = SquircleShape(24.dp),
                         color = cardFill,
                         border = BorderStroke(1.dp, cardBorder),
-                        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
@@ -586,7 +586,7 @@ fun EqualizerScreen(
                         shape = SquircleShape(24.dp),
                         color = cardFill,
                         border = BorderStroke(1.dp, cardBorder),
-                        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
@@ -745,7 +745,7 @@ fun EqualizerScreen(
                         shape = SquircleShape(24.dp),
                         color = cardFill,
                         border = BorderStroke(1.dp, cardBorder),
-                        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(

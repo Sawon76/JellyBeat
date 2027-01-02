@@ -292,6 +292,7 @@ class LrcLibClient(
         if (raw.isNullOrBlank()) return null
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         val dataArr = root.optJSONArray("data") ?: return null
+        val syncedCandidates = mutableListOf<Pair<Int, ProviderCandidate>>()
         var plainFallback: ProviderCandidate? = null
 
         for (i in 0 until dataArr.length()) {
@@ -300,19 +301,35 @@ class LrcLibClient(
             val delta = if (expectedDurationSec != null && candDur > 0L) abs(candDur - expectedDurationSec) else null
             if (!videoIdMatched && delta != null && delta > MAX_SYNC_DURATION_DELTA_SEC) continue
 
+            // Skip explicitly translated tracks when original lyrics exist
+            val langCode = optCleanString(obj, "language").lowercase(java.util.Locale.ROOT)
+            val isExplicitTranslation = obj.optBoolean("isTranslated", false) ||
+                obj.optBoolean("translated", false) ||
+                optCleanString(obj, "type").contains("translat", ignoreCase = true)
+
             val syncedRaw = optCleanString(obj, "syncedLyrics")
             val plainRaw = optCleanString(obj, "plainLyric").ifBlank { optCleanString(obj, "plainLyrics") }
             if (syncedRaw.isNotBlank()) {
                 val lines = parseLrcLines(syncedRaw)
                 if (lines.isNotEmpty()) {
-                    return ProviderCandidate(
-                        lyrics = SyncedLyrics(synced = true, source = "SimpMusic", lines = lines, plainText = plainRaw),
-                        durationDeltaSec = delta,
-                        videoIdMatched = videoIdMatched
+                    val hasNativeScript = lines.any { line ->
+                        line.text.any { ch -> ch.code > 0x024F }
+                    }
+                    var quality = 0
+                    if (hasNativeScript) quality += 60
+                    if (isExplicitTranslation) quality -= 120
+                    if (langCode.startsWith("en") && !hasNativeScript) quality -= 20
+                    if (delta != null && delta <= 3L) quality += 25
+                    syncedCandidates.add(
+                        quality to ProviderCandidate(
+                            lyrics = SyncedLyrics(synced = true, source = "SimpMusic", lines = lines, plainText = plainRaw),
+                            durationDeltaSec = delta,
+                            videoIdMatched = videoIdMatched
+                        )
                     )
                 }
             }
-            if (plainFallback == null && plainRaw.isNotBlank()) {
+            if (plainFallback == null && !isExplicitTranslation && plainRaw.isNotBlank()) {
                 val plainLines = toPlainLines(plainRaw)
                 if (plainLines.isNotEmpty()) {
                     plainFallback = ProviderCandidate(
@@ -323,7 +340,7 @@ class LrcLibClient(
                 }
             }
         }
-        return plainFallback
+        return syncedCandidates.maxByOrNull { it.first }?.second ?: plainFallback
     }
 
     // ------------------------------------------------------------------ Provider 2: LRCLIB
@@ -785,12 +802,18 @@ class LrcLibClient(
      */
     internal fun parseTtmlLines(ttml: String): List<LyricLine> {
         val pRegex = Regex("""<p\b[^>]*\bbegin\s*=\s*["']([^"']+)["'][^>]*>(.*?)</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        // Strip embedded Apple Music / BetterLyrics translation & romanization spans so only original lyrics show
+        val translationSpanRegex = Regex(
+            """<span\b[^>]*\b(?:ttm:)?role\s*=\s*["']x-(?:translation|roman)[^"']*["'][^>]*>.*?</span>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
         val tagStripRegex = Regex("""<[^>]+>""")
         val out = mutableListOf<LyricLine>()
 
         pRegex.findAll(ttml).forEach { match ->
             val beginMs = parseTtmlTimestampMs(match.groupValues[1]) ?: return@forEach
             val innerText = match.groupValues[2]
+                .replace(translationSpanRegex, "")
                 .replace(tagStripRegex, " ")
                 .replace("&amp;", "&")
                 .replace("&quot;", "\"")

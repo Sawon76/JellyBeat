@@ -655,7 +655,7 @@ fun HomeScreen(
                     shape = SquircleShape(22.dp),
                     color = tokens.bgRaised,
                     border = BorderStroke(1.dp, tokens.hairlineDefault),
-                    shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp
+                    shadowElevation = 0.dp
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
@@ -686,10 +686,85 @@ fun HomeScreen(
                     shelf.title.equals("Trending & Most Popular", ignoreCase = true) -> "Trending now"
                     else -> shelf.title
                 }
-                CleanSectionHeader(
-                    title = displayTitle,
-                    sidePad = sidePad
-                )
+                if (shelf.isFestive) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = sidePad)
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (!shelf.badgeText.isNullOrBlank()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = tokens.accent.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.35f))
+                                    ) {
+                                        Text(
+                                            text = shelf.badgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = tokens.accent,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                }
+                                Text(
+                                    text = displayTitle,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = tokens.fgPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (shelf.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = shelf.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.fgSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (shelf.tracks.isNotEmpty()) {
+                                Spacer(Modifier.width(10.dp))
+                                Surface(
+                                    onClick = { onPlayTrack(shelf.tracks.first(), shelf.tracks) },
+                                    shape = CircleShape,
+                                    color = tokens.accent
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Play festive songs",
+                                            tint = tokens.onAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Play",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = tokens.onAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    CleanSectionHeader(
+                        title = displayTitle,
+                        sidePad = sidePad
+                    )
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = sidePad),
                     horizontalArrangement = Arrangement.spacedBy(MUSIC_CARD_GAP)
@@ -1044,7 +1119,7 @@ private fun HeroDaylistGlassCard(
         shape = SquircleShape(24.dp),
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 2.5.dp
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
@@ -1207,7 +1282,7 @@ private fun MadeForYouGroupedCard(
         shape = SquircleShape(22.dp),
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 2.dp
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             playlists.forEachIndexed { index, playlist ->

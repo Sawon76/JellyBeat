@@ -2577,7 +2577,7 @@ private fun ExpandableSettingsCard(
         shape = SquircleShape(24.dp),
         color = outerFill,
         border = BorderStroke(1.dp, outerBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2654,7 +2654,7 @@ private fun SettingsCard(
         shape = SquircleShape(24.dp),
         color = glassFill,
         border = BorderStroke(1.dp, glassBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -2801,7 +2801,7 @@ private fun AppearanceSettingsCard(
         shape = SquircleShape(24.dp),
         color = outerFill,
         border = BorderStroke(1.dp, outerBorder),
-        shadowElevation = if (tokens.isDark) 0.dp else 1.5.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
