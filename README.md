@@ -41,7 +41,9 @@ Ad-free streaming, offline downloads, one-tap song recognition, synced lyrics, a
 - **Encrypted Fixed-Size Short Links & Instant QR:** Share any playlist size via a compact AES-GCM encrypted link and crisp Version 4 QR code with automatic offline fallback
 - **Interactive 3D Floating Jellyfish Avatar:** Added a persistent animated mascot companion with mood reactions, gaze tracking, and seasonal festive accessories
 - **Unified Playlist Sharing Sheet:** Redesigned Share and Import playlist sheets to match the accent-synced forest-green Playlist Detail UI
+- **50%+ Smaller APK via R8 Shrinking:** Enabled R8 code & resource shrinking with safe keep rules, cutting the release APK from ~42 MB down to ~20 MB
 - **Single-Shadow Album Art & Tactile Pills:** Flattened content cards to crisp 1dp hairlines, reserved a soft ambient shadow for hero album art, and added `0.95x` tactile press feedback on pills
+- **Header Pill, Name & Join Key Polish:** Aligned the connected Listen Together header indicator concentrically, disallowed digits in user names, and auto-capitalized Listen Together session keys
 - **Sharper Typography Contrast:** Upgraded small titles and labels to SemiBold (600) for cleaner visual hierarchy
 - **Redesigned Responsive Web Portal:** Updated `jellybeat-38cf5.web.app` with Calm Forest Liquid Glass styling, browser AES-GCM playlist preview, and the interactive 3D avatar
 

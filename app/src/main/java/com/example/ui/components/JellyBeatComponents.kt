@@ -359,7 +359,7 @@ fun ExpressiveTopHeaderBar(
                     border = BorderStroke(1.dp, pillBorder)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)
                     ) {
@@ -419,7 +419,7 @@ fun ExpressiveTopHeaderBar(
                                             .size(8.dp)
                                             .clip(CircleShape)
                                             .background(if (isListenTogetherPartnerOnline) Color(0xFF38D46A) else tokens.accent)
-                                            .border(1.5.dp, tokens.bgBase, CircleShape)
+                                            .border(1.5.dp, tokens.bgRaised, CircleShape)
                                     )
                                 }
                             }

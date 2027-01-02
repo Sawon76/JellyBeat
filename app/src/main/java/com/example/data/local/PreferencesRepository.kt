@@ -783,9 +783,13 @@ class PreferencesRepository(private val context: Context) {
         const val MIN_NAME_LENGTH = 4
         const val MAX_NAME_LENGTH = 15
 
+        fun filterUserNameInput(raw: String): String =
+            raw.filter { !it.isDigit() }.take(MAX_NAME_LENGTH)
+
         fun isValidUserName(name: String): Boolean {
-            val len = name.trim().length
-            return len in MIN_NAME_LENGTH..MAX_NAME_LENGTH
+            val trimmed = name.trim()
+            return trimmed.length in MIN_NAME_LENGTH..MAX_NAME_LENGTH &&
+                trimmed.none { it.isDigit() }
         }
     }
 }

@@ -24,6 +24,48 @@
 -keepnames class com.fasterxml.jackson.** { *; }
 -dontwarn com.fasterxml.jackson.databind.ext.**
 
-# OkHttp
+# OkHttp / Okio / Conscrypt
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Keep @Keep annotated members
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
+
+# Room Database & Entities
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep class com.example.data.local.** { *; }
+
+# Keep Parcelables & Kotlin Enums used in state/prefs
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
+-keepclassmembers enum com.example.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Firebase Auth / RTDB / Firestore / Credential Manager
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn com.google.firebase.**
+-dontwarn javax.annotation.**
+
+# Media3 / ExoPlayer
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+
+# CameraX & ZXing (QR Scanner)
+-keep class androidx.camera.** { *; }
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+
+# Kotlin Coroutines
+-dontwarn kotlinx.coroutines.debug.**

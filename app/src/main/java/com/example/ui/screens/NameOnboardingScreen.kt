@@ -223,8 +223,8 @@ fun MascotSplashAndOnboardingScreen(
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { updated ->
-                            if (showNameInput && updated.length <= PreferencesRepository.MAX_NAME_LENGTH) {
-                                nameInput = updated
+                            if (showNameInput) {
+                                nameInput = PreferencesRepository.filterUserNameInput(updated)
                             }
                         },
                         enabled = showNameInput,

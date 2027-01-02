@@ -713,9 +713,7 @@ fun SettingsScreen(
                                         SettingsCompactInputField(
                                             value = nameDraft,
                                             onValueChange = { updated ->
-                                                if (updated.length <= PreferencesRepository.MAX_NAME_LENGTH) {
-                                                    nameDraft = updated
-                                                }
+                                                nameDraft = PreferencesRepository.filterUserNameInput(updated)
                                             },
                                             placeholder = "Enter your name",
                                             imeAction = ImeAction.Done,
